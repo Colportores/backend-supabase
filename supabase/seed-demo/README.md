@@ -173,7 +173,7 @@ alta en su primer día.
 La campaña «Campaña Libertador San Martín (demo)» (ciudad, zonas Centro, UAP y Puiggari, catálogo e inscripciones) se sembró a
 mano el 28/10 y el 11/11, fuera de estos archivos; solo colportor2.demo tenía actividad. `demo-lsm-actividad.sql` (30/11) le da a
 colportor.demo, colportor1.demo, colportor2.demo y colportor3.demo una historia completa y distinta en su zona: casas registradas
-por cada uno (con su fecha: el panel las cuenta en Equipo · «Casas registradas»), jornadas (una abierta hoy), visitas con todos
+por cada uno (con su fecha: el panel las cuenta en Equipo · «Casas registradas»), jornadas (todas cerradas, también la de hoy), visitas con todos
 los resultados, ventas al precio de la ciudad, cobros en efectivo, tarjeta y transferencia, cuotas pagas, vencidas y de esta
 semana, entregas hechas y pendientes, agenda de hoy y de los próximos días, pedidos (recibidos, despachados, rechazados y por
 autorizar; ninguno AUTORIZADO, para no disparar avisos), stock con entradas y salidas, depósitos confirmados, por confirmar y un
@@ -191,6 +191,12 @@ supabase db query --remote=ohdsavwpasfpapbyutrv --read-only -f supabase/seed-dem
 Idempotente (la guarda de cada colportor es su primera jornada de esta tanda), determinístico y anclado en el 30/11/2026 a las
 14:00 de Argentina (antes no corre). Solo agrega; los únicos UPDATE son la fila de stock de lo recibido y «En mano» / «Por cobrar»
 de `cuenta_colportor`. Ids `dede0000-0000-7000-83xx-…`. En `ohdsavwpasfpapbyutrv` se aplicó el 30/11.
+
+**Ninguna jornada abierta (30/11).** El panel mostraba a los colportores «en jornada» (Inicio) por las jornadas que esta carga
+dejaba abiertas hoy y por dos que venían de la app (colportor.demo, 28/10 y 17/11). La carga ya las deja cerradas, y en
+`ohdsavwpasfpapbyutrv` se cerraron las cinco el 30/11 con un UPDATE de `fin` (sube `sync_version`: los teléfonos las reciben
+cerradas en el próximo pull). Las de esta carga, a la hora de la carga (inicio + visitas × 35 min + 25 min); las de la app, 30 min
+después de su última visita o venta (o del inicio si no tienen ninguna), para que las horas de Reportes no sumen un mes.
 
 ## Entrar al panel y ver la demo
 
