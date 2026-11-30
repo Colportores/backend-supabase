@@ -138,7 +138,10 @@ values ('<nombre real>', '<departamento>', '<id de pais>', <lat>, <lon>, 13,
   al revés de este orden.
   - **El publicador de mapas publica las ciudades que lo tienen.** Una ciudad sin
     rectángulo no tiene mapa propio: el publicador la lista y la saltea, no
-    inventa uno. No hay ninguna lista de ciudades en el repo.
+    inventa uno (la única excepción son las 11 que OSM no delimita, que llevan un
+    cuadrado aproximado de 4 x 4 km con `bbox_aproximado = true`: el
+    [catálogo de Uruguay](#el-catálogo-de-ciudades-de-uruguay-desde-openstreetmap)
+    las cubre solo). No hay ninguna lista de ciudades en el repo.
   - Es opcional, pero **los cuatro vienen juntos o ninguno** (`ciudad_bbox_completo_check`),
     cada longitud entre -180 y 180 y cada latitud entre -90 y 90
     (`ciudad_bbox_rango_check`), con el oeste antes que el este y el sur antes que el
@@ -169,15 +172,19 @@ mapa que baja el colportor y no hay errores de tipeo. La lista y su fuente está
 
 - **`ciudad.origen`**: `'OSM'` si la ciudad está en esa lista, `'MANUAL'` si la cargó Administración a mano. Una ciudad
   `MANUAL` no trae rectángulo, así que **no tiene mapa propio** hasta tener su área (el publicador solo publica las que tienen
-  uno). Lo mismo una `OSM` cuyo límite OSM no trae: queda en la lista, sin rectángulo y sin mapa de ciudad.
+  uno). Una `OSM` cuyo límite OSM no trae queda en la lista con un cuadrado aproximado de 4 x 4 km (`bbox_aproximado`), no con el límite.
 - **Cargar o recargar el catálogo** (idempotente; no borra ni duplica):
   ```sql
   select public.cargar_catalogo_ciudades();
   ```
-  Devuelve `{pais, emparejadas, actualizadas, insertadas, sin_pareja}`. Empareja por **nombre y departamento** (sin tildes ni
+  Devuelve `{pais, emparejadas, actualizadas, insertadas, rectangulos_aproximados, sin_pareja}`. Empareja por **nombre y departamento** (sin tildes ni
   mayúsculas, también con las dadas de baja: una ciudad que se dio de baja a propósito no se vuelve a crear). A las que casan
   les pone `origen = 'OSM'`, el departamento escrito como en la lista y, si no tenían rectángulo y el de OSM contiene a su
-  centro, ese; **no les cambia el nombre, el centro ni un rectángulo que ya tenían**. Agrega las que faltan.
+  centro, ese; **no les cambia el nombre, el centro ni un rectángulo que ya tenían**. Agrega las que faltan. A las vivas que
+  la lista trae **sin límite en OSM** (11) y siguen sin rectángulo les pone un **cuadrado aproximado de 4 x 4 km** centrado en
+  su centro, con `bbox_aproximado = true` (decisión de Cristian del 30/11, hasta el arreglo con Pro, #328;
+  [`mapas-tiles.md`](mapas-tiles.md#las-ciudades-sin-área-en-osm-un-cuadrado-aproximado-de-4-x-4-km)). Cuando se cargue el
+  límite real, el `UPDATE` de los cuatro `bbox_*` pone también `bbox_aproximado = false`.
 - **Las que no casan se avisan, no se borran**: las ciudades que ya estaban y no figuran en la lista con ese nombre y departamento
   (`sin_pareja`, y un aviso al correrlo). Quedan como estaban, `MANUAL`. Dos casos típicos: una ciudad con otro nombre que el de
   OSM (se corrige el nombre con un `update` y se vuelve a correr) y una **ciudad vieja sin departamento** (no casa por
