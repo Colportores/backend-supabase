@@ -233,6 +233,41 @@ entonces no hay diferencia práctica: ninguna ciudad publicada pasa de 50 MB a z
 Cada descarga de Montevideo son 10,9 MB: conviene mirar en el panel de Supabase el límite mensual de salida
 (*egress*) del plan antes de que el piloto tenga muchos teléfonos bajando el mapa.
 
+## El margen del corte de una ciudad
+
+`pmtiles extract --bbox` copia solo las teselas que tocan el rectángulo. Con el rectángulo de la ciudad a secas, fuera de
+él no hay nada: el mapa termina en una **línea recta**, y esa línea **salta en cada zoom entero** (en zoom bajo la tesela
+es grande y trae algo de alrededor; en zoom alto, solo el rectángulo). Se veía en las 340 ciudades de la demo (222 tienen
+un lado de menos de 2 km, así que ya en el zoom inicial 13 el contenido era un cuadrado flotante) y las zonas que se pasan
+del rectángulo quedaban cortadas (diagnóstico del 30/11).
+
+`tiles/src/margen.mjs` (`ampliarBbox`) arregla la causa antes de cortar, solo para el nivel **ciudad** (departamento y
+Uruguay son enormes y no lo necesitan; las zonas se cortan por su polígono):
+
+1. el rectángulo se **alinea a la grilla de teselas z12** (~8-10 km de lado): en todo zoom ≥ 12 el área cubierta es
+   exactamente la misma, así que el borde ya no se mueve al acercar;
+2. y suma **1 tesela z12 alrededor** (`MARGEN_TESELAS`): al menos ~8 km de contexto (rutas, pueblos vecinos) por lado. Con el
+   zoom inicial 13 del panel (~16 km de ancho) el borde queda fuera de la pantalla; se vuelve a ver al alejar por debajo del
+   zoom 12 (poner un `minZoom` en el cliente es otro trabajo). Una ciudad chica pasa a un cuadrado de 3×3 teselas (~25 km).
+
+El **paquete del catálogo sigue diciendo el rectángulo de la ciudad** (`paquetes[].bbox` = el de `public.ciudad`);
+`partes[].bbox` es el rectángulo que de verdad se cortó (el ampliado), y es también el `bounds` del encabezado del `.pmtiles`.
+
+Por qué z12 + 1 y no z13 + 1 o z12 sin margen, medido con el build `20261130` (MB a zoom 15):
+
+| ciudad | sin margen | z12 sin margen | z13 + 1 | **z12 + 1** |
+|---|---|---|---|---|
+| Libertador San Martín | 0,67 | 0,75 | 0,88 | **1,57** |
+| Achar (1,2 × 1,3 km) | 0,36 | 0,39 | 0,42 | **0,76** |
+| Isidoro Noblía | 0,37 | 0,40 | 0,66 | **0,90** |
+| Ciudad de la Costa | 1,71 | 2,29 | 3,77 | **6,40** |
+| Montevideo | 10,95 | 11,63 | 11,99 | **12,78** |
+
+z12 sin margen deja la ciudad a ras del borde, y z13 + 1 deja el borde justo en el límite de la pantalla del zoom inicial y
+recién se estabiliza desde z13. z12 + 1 cuesta ~0,4-4,7 MB más por ciudad (lo más es Ciudad de la Costa, que ahora cubre
+parte de Montevideo) y ninguna se acerca a los 50 MB. Cambiar el margen es cambiar `ZOOM_GRILLA` y `MARGEN_TESELAS` y
+**volver a publicar**: el `version` de cada paquete cambia y cada teléfono baja su mapa de nuevo.
+
 ## CORS y Range
 
 PMTiles lee por rangos de bytes (`Range`), también desde el navegador. Se espera que el CORS lo ponga el gateway
@@ -311,7 +346,7 @@ node src/cli.mjs catalogo-uruguay [--salida ARCHIVO] [--funcion-sql ARCHIVO] [--
    de subir nada** y dice cuáles y qué hacer;
 2. crea o ajusta el bucket `mapas` (público, 50 MiB, tipos permitidos);
 3. sube el estilo, glyphs y sprites;
-4. corta cada ciudad según la política de tamaño y sube sus partes **solo si ese SHA-256 todavía no está**;
+4. corta cada ciudad **con margen** ([§ El margen del corte](#el-margen-del-corte-de-una-ciudad)) según la política de tamaño y sube sus partes **solo si ese SHA-256 todavía no está**;
 5. valida y sube el catálogo, **último**; los archivos que el catálogo nuevo ya no nombra quedan anotados en
    `retirados`, con la fecha de esta corrida;
 6. borra los archivos retirados hace más de **7 días** ([§ Qué se borra y cuándo](#qué-se-borra-y-cuándo));
