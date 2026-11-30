@@ -7,14 +7,15 @@
 -- «Casas registradas» daba 0. Esta tanda le da a cada uno una historia completa y distinta en su zona, desde su alta en
 -- la campaña hasta hoy (30/11/2026):
 --   · colportor1.demo (Zona Puiggari, beca completa): la más productiva. Kit inicial y una reposición recibidos, un pedido por
---     autorizar, alquiler pagado entero, depósitos al día (uno por validar), un retiro confirmado y una jornada abierta hoy.
+--     autorizar, alquiler pagado entero, depósitos al día (uno por validar), un retiro confirmado y una jornada hoy (cerrada).
 --   · colportor2.demo (Zona UAP, media beca): un mes de trabajo con el stock que ya tenía; un pedido rechazado, una reposición
---     despachada que no llegó (muchas entregas pendientes), alquiler pagado en parte (otro pago por validar), jornada abierta hoy.
+--     despachada que no llegó (muchas entregas pendientes), alquiler pagado en parte (otro pago por validar), una jornada hoy.
 --   · colportor3.demo (Zona Centro, beca completa): la más floja. Más rechazos y cuotas que no paga, alquiler sin pagar, un
---     retiro rechazado y otro por confirmar, un pedido rechazado y otro por autorizar, jornada abierta hoy.
+--     retiro rechazado y otro por confirmar, un pedido rechazado y otro por autorizar, una jornada hoy.
 --   · colportor.demo (Zona Centro de LSM): sus días en LSM después de la historia de Montevideo (que termina el 17/11), con su
 --     stock; un pedido despachado y otro por autorizar, un depósito confirmado y un retiro por confirmar, alquiler en parte.
---     No se le abre jornada: ya tiene una abierta desde el 28/10 (cargada desde la app).
+--     Ninguna jornada queda abierta (orden de Cristian del 30/11: el panel los mostraba «en jornada»); la de hoy termina al
+--     mediodía. Las abiertas que venían de la app se cerraron aparte el 30/11 (ver el README).
 -- Cada uno: casas registradas por él (con su fecha), visitas con todos los resultados, ventas con renglones al precio de la
 -- ciudad, cobros en efectivo, con tarjeta (con su ticket) y por transferencia, cuotas pagas, vencidas y por cobrar esta semana,
 -- entregas hechas, hechas después y pendientes, la agenda de hoy y de los próximos días, ejemplares misioneros, deuda con la
@@ -60,7 +61,6 @@ declare
   v_n_col     int := 0;
   v_dn        int;
   v_seq       int;
-  v_abierta   boolean;
   v_inicio    timestamptz;
   v_fin       timestamptz;
   v_nvis      int;
@@ -155,15 +155,15 @@ begin
                        pg_temp.tl_casa_hecha, pg_temp.tl_dep;
 
   -- Los colportores y su perfil (probabilidades de cada resultado, días salteados, contado, cuotas que pagan, entrega en el acto).
-  create temp table tl_col (k int primary key, email text, uid uuid, ins uuid, zona uuid, desde date, hasta date, abierta boolean,
+  create temp table tl_col (k int primary key, email text, uid uuid, ins uuid, zona uuid, desde date, hasta date,
                             pv float8, pe float8, pr float8, nmin int, nmax int, pskip float8, pcontado float8, ppaga float8, pinm float8,
                             arr int[]) on commit drop;
-  insert into tl_col (k, email, zona, desde, hasta, abierta, pv, pe, pr, nmin, nmax, pskip, pcontado, ppaga, pinm, arr)
+  insert into tl_col (k, email, zona, desde, hasta, pv, pe, pr, nmin, nmax, pskip, pcontado, ppaga, pinm, arr)
   values
-    (2, 'colportor.demo@example.com',  'dede0000-0000-7000-8004-000000000002', date '2026-11-19', date '2026-11-29', false, .26, .20, .15, 4, 6, .12, .45, .75, .60, array[2,2,2,1,1,3,4,5,6,6,8,8]),
-    (3, 'colportor2.demo@example.com', 'dede0000-0000-7000-8004-000000000003', date '2026-10-29', v_hoy,             true,  .28, .22, .14, 4, 7, .25, .50, .80, .55, array[2,2,2,1,3,6,6,8,8]),
-    (4, 'colportor1.demo@example.com', 'dede0000-0000-7000-8004-000000000004', date '2026-11-12', v_hoy,             true,  .33, .22, .12, 5, 8, .10, .55, .90, .70, array[2,2,2,1,1,3,4,5,6,6,7,8,8]),
-    (5, 'colportor3.demo@example.com', 'dede0000-0000-7000-8004-000000000002', date '2026-11-12', v_hoy,             true,  .18, .20, .25, 3, 6, .35, .35, .55, .60, array[2,2,2,1,3,4,6,7,8,8]);
+    (2, 'colportor.demo@example.com',  'dede0000-0000-7000-8004-000000000002', date '2026-11-19', date '2026-11-29', .26, .20, .15, 4, 6, .12, .45, .75, .60, array[2,2,2,1,1,3,4,5,6,6,8,8]),
+    (3, 'colportor2.demo@example.com', 'dede0000-0000-7000-8004-000000000003', date '2026-10-29', v_hoy,  .28, .22, .14, 4, 7, .25, .50, .80, .55, array[2,2,2,1,3,6,6,8,8]),
+    (4, 'colportor1.demo@example.com', 'dede0000-0000-7000-8004-000000000004', date '2026-11-12', v_hoy,  .33, .22, .12, 5, 8, .10, .55, .90, .70, array[2,2,2,1,1,3,4,5,6,6,7,8,8]),
+    (5, 'colportor3.demo@example.com', 'dede0000-0000-7000-8004-000000000002', date '2026-11-12', v_hoy,  .18, .20, .25, 3, 6, .35, .35, .55, .60, array[2,2,2,1,3,4,6,7,8,8]);
   update tl_col t set uid = u.id, ins = cc.id
     from public.usuario u
     join public.campania_colportor cc on cc.usuario_id = u.id and cc.campania_id = v_camp and cc.deleted_at is null
@@ -353,10 +353,9 @@ begin
         continue;
       end if;
       v_dn := v_dn + 1;
-      v_abierta := c.abierta and d.dia = c.hasta;
       v_inicio := (d.dia + time '08:30' + make_interval(mins => floor(pg_temp.lr('ini' || c.k || d.dia) * 50)::int)) at time zone v_tz;
       v_nvis := c.nmin + floor(pg_temp.lr('nv' || c.k || d.dia) * (c.nmax - c.nmin + 1))::int;
-      if v_abierta then v_nvis := least(v_nvis, 5); end if;
+      if d.dia = v_hoy then v_nvis := least(v_nvis, 5); end if;  -- hoy, solo la mañana
       v_res := '{}'; v_nven := 0;
       for i in 1 .. v_nvis loop
         v_x := pg_temp.lr('res' || c.k || d.dia || i);
@@ -364,7 +363,7 @@ begin
                                when v_x < c.pv + c.pe + c.pr then 'RECHAZO' else 'NO_CONTESTO' end;
         if v_res[i] = 'VENTA' then v_nven := v_nven + 1; end if;
       end loop;
-      v_fin := case when v_abierta then null else v_inicio + make_interval(mins => v_nvis * 35 + 25) end;
+      v_fin := v_inicio + make_interval(mins => v_nvis * 35 + 25);  -- cerrada siempre (también la de hoy)
       v_jor := pg_temp.lid(5, c.k * 1000000 + v_dn);
       insert into public.jornada (id, colportor_id, inicio, fin, total_visitas, total_ventas, created_by)
       values (v_jor, c.uid, v_inicio, v_fin, v_nvis, v_nven, c.uid)

@@ -40,10 +40,12 @@ fila as (
           (select count(*) from ubi where ubi.created_by = c.uid and not (ubi.lat between -32.095 and -32.04 and ubi.lon between -60.495 and -60.43))::text,
           (select count(*) from ubi where ubi.created_by = c.uid and ubi.id::text like 'dede0000-0000-7000-8301-%'
                                       and not (ubi.lat between -32.095 and -32.04 and ubi.lon between -60.495 and -60.43)) = 0),
-      (3, 'jornadas en LSM (cerradas / abierta hoy)',
-          (select count(distinct j.id) filter (where j.fin is not null) || ' / ' || count(distinct j.id) filter (where j.fin is null and j.inicio::date >= (select hoy from camp) - 1)
+      (3, 'jornadas en LSM (cerradas / abiertas): ninguna queda abierta',
+          (select count(distinct j.id) filter (where j.fin is not null) || ' / ' || count(distinct j.id) filter (where j.fin is null)
              from public.jornada j join vis on vis.jornada_id = j.id where j.colportor_id = c.uid and j.deleted_at is null),
-          (select count(distinct j.id) from public.jornada j join vis on vis.jornada_id = j.id where j.colportor_id = c.uid and j.fin is not null) >= 3),
+          (select count(distinct j.id) filter (where j.fin is not null) >= 3 and count(distinct j.id) filter (where j.fin is null) = 0
+             from public.jornada j join vis on vis.jornada_id = j.id where j.colportor_id = c.uid and j.deleted_at is null)
+          and not exists (select 1 from public.jornada j where j.colportor_id = c.uid and j.fin is null and j.deleted_at is null)),
       (4, 'visitas por resultado',
           (select string_agg(r || '=' || n, ' ' order by r) from (select tipo_resultado r, count(*) n from vis where vis.colportor_id = c.uid group by 1) q),
           (select count(distinct tipo_resultado) from vis where vis.colportor_id = c.uid) >= 3),
