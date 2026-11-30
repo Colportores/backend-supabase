@@ -1,8 +1,9 @@
 import type { Granularidad } from "./calculo.ts";
+import { leerColumnas } from "./columnas.ts";
 import { ErrorDeLaBase, leerDatos, type LlamarRpc, RespuestaInesperada } from "./datos.ts";
 import { hoyEnMontevideo } from "./fechas.ts";
 import { crearInformePdf } from "./pdf.ts";
-import { type Ambito, armarReporte } from "./reporte.ts";
+import { type Ambito, armarReporte, soloLasColumnas } from "./reporte.ts";
 
 /**
  * Edge Function `informe-reportes` (backend-supabase#144, HU-REP-005, decisión de Cristian del 23/10, «PDF informe»):
@@ -24,6 +25,11 @@ export interface PedidoDeInforme {
   campaniaId: string | null;
   ambito: Ambito;
   granularidad: Granularidad;
+  /**
+   * Las columnas que el panel tiene en pantalla, en su orden (backend-supabase#325, HU-REP-005): el informe sale con esas.
+   * `null` si no vino (o vino vacía, que es «las de todos»): salen todas, como hasta ahora.
+   */
+  columnas: string[] | null;
 }
 
 /** Cuánto puede pesar el pedido: el cuerpo real mide menos de 300 bytes. */
@@ -114,7 +120,14 @@ export function leerPedido(cuerpo: unknown): PedidoDeInforme | null {
   } else {
     return null;
   }
-  return { campaniaId, ambito, granularidad };
+
+  let columnas: string[] | null = null;
+  if (cuerpo.columnas !== undefined && cuerpo.columnas !== null) {
+    const leidas = leerColumnas(cuerpo.columnas);
+    if (leidas === null) return null;
+    columnas = leidas.length > 0 ? leidas : null;
+  }
+  return { campaniaId, ambito, granularidad, columnas };
 }
 
 /**
@@ -214,7 +227,10 @@ export async function manejar(pedido: Request, dependencias: Dependencias): Prom
     const datos = await leerDatos(crearLlamadaRpc(dependencias, autorizacion), datosDelPedido.campaniaId, hoy);
     if (!datos) return errorJson("sin_campania");
 
-    const reporte = armarReporte(datos, datosDelPedido.ambito, datosDelPedido.granularidad);
+    const reporte = soloLasColumnas(
+      armarReporte(datos, datosDelPedido.ambito, datosDelPedido.granularidad),
+      datosDelPedido.columnas,
+    );
     if (!reporte.tabla.filas.some((f) => f.tipo === "fila")) return errorJson("sin_datos");
 
     const archivo = nombreDeArchivo(reporte.titulo, datosDelPedido.granularidad, hoy);

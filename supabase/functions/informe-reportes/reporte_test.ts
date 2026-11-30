@@ -2,7 +2,7 @@ import { assertEquals, assertExists } from "@std/assert";
 
 import { colportorQueTrabaja, type Mundo, mundoVacio, rpcDe, uuid } from "./apoyo.ts";
 import { type DatosDelReporte, leerDatos } from "./datos.ts";
-import { armarReporte, type FilaDeTabla, type ReporteArmado } from "./reporte.ts";
+import { armarReporte, type FilaDeTabla, type ReporteArmado, soloLasColumnas } from "./reporte.ts";
 
 const HOY = "2026-10-21";
 const RIVERA = uuid(10);
@@ -201,4 +201,43 @@ Deno.test("reporte · 200 colportores en muchas semanas se arma rápido", async 
   }
   // Sobra: el límite de las Edge Functions es de unos 2 segundos de CPU en total.
   assertEquals(performance.now() - t0 < 1500, true);
+});
+
+Deno.test("reporte · solo las columnas que se ven, en su orden (backend-supabase#325)", async () => {
+  const r = armarReporte(await datos(), { tipo: "todas" }, "semana");
+  const claves = (x: ReporteArmado) => x.tabla.columnas.map((c) => c.clave);
+  assertEquals(claves(r), ["horas", "presentaciones", "ventas", "monto"]);
+
+  const sin = soloLasColumnas(r, null);
+  assertEquals(sin, r);
+  assertEquals(soloLasColumnas(r, []), r);
+
+  const algunas = soloLasColumnas(r, ["monto", "horas"]);
+  assertEquals(claves(algunas), ["monto", "horas"]);
+  // La descripción de la tabla nombra solo las que quedan, en su orden.
+  assertEquals(r.tabla.descripcion.startsWith("Horas, presentaciones, ventas y monto "), true, r.tabla.descripcion);
+  assertEquals(
+    algunas.tabla.descripcion,
+    r.tabla.descripcion.replace("Horas, presentaciones, ventas y monto", "Monto y horas"),
+  );
+  assertEquals(soloLasColumnas(r, ["ventas"]).tabla.descripcion.startsWith("Ventas por colportor"), true);
+  for (const fila of filasDe(algunas)) assertEquals(fila.celdas.map((c) => c.clave), ["monto", "horas"]);
+  // Los grupos (ciudades) y las tarjetas no cambian, y el original tampoco.
+  assertEquals(algunas.tabla.filas.length, r.tabla.filas.length);
+  assertEquals(algunas.tarjetas, r.tarjetas);
+  assertEquals(claves(r), ["horas", "presentaciones", "ventas", "monto"]);
+  // Las celdas son las mismas, solo reordenadas.
+  const ana = filasDe(r).find((f) => f.nombre === "Ana Pérez")!;
+  const anaAlgunas = filasDe(algunas).find((f) => f.nombre === "Ana Pérez")!;
+  assertEquals(anaAlgunas.celdas[1], ana.celdas[0]);
+  assertEquals(anaAlgunas.celdas[0], ana.celdas[3]);
+
+  // Una conocida que el informe no arma se salta; si no queda ninguna, salen todas.
+  const mezcla = soloLasColumnas(r, ["casas", "ventas", "visitas"]);
+  assertEquals(claves(mezcla), ["ventas"]);
+  assertEquals(mezcla.columnasSinArmar, ["CASAS", "VISITAS"]);
+  assertEquals(algunas.columnasSinArmar, undefined);
+  const ninguna = soloLasColumnas(r, ["casas", "visitas"]);
+  assertEquals(claves(ninguna), ["horas", "presentaciones", "ventas", "monto"]);
+  assertEquals(ninguna.columnasSinArmar, ["CASAS", "VISITAS"]);
 });
