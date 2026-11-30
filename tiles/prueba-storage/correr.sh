@@ -87,7 +87,7 @@ docker run -d --name "$P-storage" --network "$RED" --network-alias storage \
   -e DB_INSTALL_ROLES=false \
   -e STORAGE_BACKEND=file -e FILE_STORAGE_BACKEND_PATH=/var/lib/storage \
   -e TENANT_ID=stub -e REGION=stub -e GLOBAL_S3_BUCKET=stub -e STORAGE_S3_REGION=stub \
-  -e FILE_SIZE_LIMIT=52428800 \
+  -e FILE_SIZE_LIMIT=2147483648 \
   -e ENABLE_IMAGE_TRANSFORMATION=false \
   -e POSTGREST_URL=http://stub:3000 \
   "$STORAGE_IMAGEN" >/dev/null
