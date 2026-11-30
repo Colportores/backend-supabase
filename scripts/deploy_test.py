@@ -131,24 +131,114 @@ class Revisar(unittest.TestCase):
             f.write(sql)
         return revisar.revisar(ruta), ruta
 
-    def tipos(self, sql: str):
+    def frenan(self, sql: str):
+        """(detalle corto, dónde) de lo que FRENA."""
         rev, _ = self._rev(sql)
-        return [(h.tipo, h.donde) for h in rev.hallazgos]
+        return [(h.detalle.split(" (")[0], h.donde) for h in rev.hallazgos if h.frena]
 
+    def listadas(self, sql: str):
+        """Detalle corto de lo que solo se lista, sin frenar."""
+        rev, _ = self._rev(sql)
+        return [h.detalle.split(" (")[0] for h in rev.hallazgos if not h.frena]
+
+    # --- Casos de la revisión de #322: con comentarios, saltos de línea o sin COLUMN, igual frenan.
+    def test_rev_drop_comentario_salto_table(self):
+        self.assertEqual(self.frenan("DROP -- se va la tabla vieja\n TABLE public.ventas_2025;\n"), [("DROP TABLE", "sentencia")])
+
+    def test_rev_delete_comentario_salto_from(self):
+        self.assertEqual(self.frenan("delete -- todas\nfrom public.ventas;\n"), [("DELETE", "sentencia")])
+
+    def test_rev_alter_drop_comentario_de_bloque_column(self):
+        self.assertEqual(self.frenan("ALTER TABLE ventas\n DROP /* ya no se usa */ COLUMN monto;\n"), [("DROP COLUMN", "sentencia")])
+
+    def test_rev_alter_drop_sin_column_con_comillas(self):
+        self.assertEqual(self.frenan('alter table public.ventas drop "monto";\n'), [("DROP COLUMN", "sentencia")])
+
+    def test_rev_alter_drop_sin_column_ni_comillas_y_if_exists(self):
+        sql = "alter table ventas drop monto;\nalter table ventas drop if exists total;\n"
+        self.assertEqual(self.frenan(sql), [("DROP COLUMN", "sentencia"), ("DROP COLUMN", "sentencia")])
+
+    def test_rev_merge_then_delete(self):
+        sql = "merge into ventas v using x on v.id = x.id when matched then delete;\n"
+        self.assertEqual(self.frenan(sql), [("DELETE", "sentencia")])
+
+    def test_rev_cron_schedule_con_literal(self):
+        sql = "select cron.schedule('j', '0 3 * * *', 'delete from ventas');\n"
+        self.assertEqual(self.frenan(sql), [("DELETE", "literal ejecutado")])
+
+    def test_rev_dblink_exec_y_cron_con_dolar(self):
+        sql = (
+            "select dblink_exec('c', 'truncate ventas');\n"
+            "select cron.schedule('j', '* * * * *', $cmd$drop table x$cmd$);\n"
+        )
+        self.assertEqual(self.frenan(sql), [("TRUNCATE", "literal ejecutado"), ("DROP TABLE", "literal ejecutado")])
+
+    def test_rev_mayusculas_tabs_y_truncate_only(self):
+        sql = "DeLeTe\tFROM t;\nTRUNCATE ONLY t;\nTRUNCATE(t);\n"
+        self.assertEqual([d for d, _ in self.frenan(sql)], ["DELETE", "TRUNCATE", "TRUNCATE"])
+
+    # --- Decisión P3 (30/11): solo lo que borra datos frena; el resto se lista.
+    def test_drop_sin_datos_solo_se_lista(self):
+        sql = (
+            "drop function f(int);\ndrop policy p on t;\ndrop trigger g on t;\ndrop index i;\n"
+            "alter table t drop constraint c;\nalter table t alter column c drop not null;\n"
+            "alter table t alter column c drop default;\ndrop view if exists v;\n"
+        )
+        self.assertEqual(self.frenan(sql), [])
+        self.assertEqual(
+            self.listadas(sql),
+            ["DROP FUNCTION", "DROP POLICY", "DROP TRIGGER", "DROP INDEX", "DROP CONSTRAINT", "DROP NOT NULL",
+             "DROP DEFAULT", "DROP VIEW"],
+        )
+
+    def test_drop_sin_datos_con_cascade_frena(self):
+        sql = "drop function dbl(int) cascade;\nalter table t drop constraint c cascade;\n"
+        self.assertEqual([d for d, _ in self.frenan(sql)], ["DROP FUNCTION … CASCADE", "DROP CONSTRAINT … CASCADE"])
+
+    def test_drop_con_datos_frena(self):
+        sql = (
+            "drop table if exists t;\ndrop schema s cascade;\ndrop type e;\ndrop materialized view mv;\n"
+            "alter type x drop attribute a;\ndrop sequence q;\n"
+        )
+        self.assertEqual(
+            [d for d, _ in self.frenan(sql)],
+            ["DROP TABLE", "DROP SCHEMA", "DROP TYPE", "DROP MATERIALIZED VIEW", "DROP ATTRIBUTE", "DROP SEQUENCE"],
+        )
+
+    def test_drop_desconocido_frena(self):
+        self.assertEqual(len(self.frenan("drop cosa_rara x;\n")), 1)
+
+    # --- Decisión rev #322 P1 (30/11): UPDATE sin WHERE y ALTER … TYPE … USING se listan, no frenan.
+    def test_update_sin_where_y_type_using_se_listan(self):
+        sql = (
+            "update public.ventas set monto = 0;\n"
+            "update ventas as v set monto = 0 where v.id = 1;\n"
+            "alter table ventas alter column monto type numeric using monto::numeric;\n"
+            "create table h (id int references u on update set null on delete cascade);\n"
+            "insert into t values (1) on conflict (id) do update set a = excluded.a;\n"
+        )
+        self.assertEqual(self.frenan(sql), [])
+        self.assertEqual(self.listadas(sql), ["UPDATE … SET sin WHERE", "ALTER … TYPE … USING"])
+
+    # --- Falsos positivos que NO frenan.
     def test_sin_destructivas(self):
-        self.assertEqual(self.tipos("create table t (id int references u on delete cascade);\nrevoke delete, truncate, references on t from anon;\n"), [])
+        sql = (
+            "create table t (id int references u on delete cascade);\n"
+            "revoke delete, truncate, references on t from anon;\ngrant delete on t to authenticated;\n"
+            "create policy p on t for delete using (true);\n"
+        )
+        rev, _ = self._rev(sql)
+        self.assertEqual(rev.hallazgos, [])
 
-    def test_drop_delete_truncate_y_alter_drop(self):
-        sql = "drop function f(int);\nalter table t drop column c;\ndelete from t where x;\ntruncate t;\ntruncate table only u;\n"
-        self.assertEqual([t for t, _ in self.tipos(sql)], ["DROP", "DROP", "DELETE", "TRUNCATE", "TRUNCATE"])
-
-    def test_comentarios_y_cadenas_no_cuentan(self):
+    def test_comentarios_cadenas_e_identificadores_no_cuentan(self):
         sql = (
             "-- drop table t;\n/* delete from t; /* anidado: truncate t */ drop schema s; */\n"
             "comment on table t is 'drop table t; delete from t';\nselect E'it\\'s drop table';\n"
-            'select 1 as "drop";\n'
+            'select 1 as "drop", 2 as "delete from";\nselect \'truncate t\';\n'
+            "comment on column t.c is $$se hace drop table en otra migración$$;\n"
         )
-        self.assertEqual(self.tipos(sql), [])
+        rev, _ = self._rev(sql)
+        self.assertEqual(self.frenan(sql), [])
 
     def test_trigger_de_truncate_y_on_commit_drop_no_cuentan(self):
         sql = (
@@ -156,26 +246,41 @@ class Revisar(unittest.TestCase):
             "create trigger y after insert or truncate on t for each statement execute function f();\n"
             "do $$ begin create temp table tmp on commit drop as select 1; end $$;\n"
         )
-        self.assertEqual(self.tipos(sql), [])
+        rev, _ = self._rev(sql)
+        self.assertEqual(rev.hallazgos, [])
 
+    def test_raise_dentro_de_una_funcion_no_cuenta(self):
+        sql = "create function f() returns void language plpgsql as $$ begin raise exception 'no hagas drop table'; end $$;\n"
+        self.assertEqual(self.frenan(sql), [])
+
+    # --- Cuerpos y bloques.
     def test_cuerpo_de_funcion_cuenta_aparte(self):
         sql = "create or replace function f() returns void language sql as $f$ delete from t; $f$;\n"
-        self.assertEqual(self.tipos(sql), [("DELETE", "cuerpo de función")])
+        self.assertEqual(self.frenan(sql), [("DELETE", "cuerpo de función")])
 
-    def test_bloque_do_cuenta_con_sus_literales(self):
-        sql = "do $$\nbegin\n  -- drop table no\n  execute 'drop table ' || quote_ident('t');\nend\n$$;\n"
-        self.assertEqual(self.tipos(sql), [("DROP", "bloque do")])
+    def test_bloque_do_con_execute(self):
+        sql = (
+            "do $$\nbegin\n  -- drop table no\n  execute 'drop table ' || quote_ident('t');\n"
+            "  execute format($f$drop table %I$f$, 'u');\nend\n$$;\n"
+        )
+        self.assertEqual(self.frenan(sql), [("DROP TABLE", "literal ejecutado"), ("DROP TABLE", "literal ejecutado")])
 
     def test_do_despues_de_una_funcion(self):
         sql = (
             "create function f() returns int language plpgsql as $$ begin return 1; end $$;\n"
             "do $x$ begin delete from t; end $x$;\n"
         )
-        self.assertEqual(self.tipos(sql), [("DELETE", "bloque do")])
+        self.assertEqual(self.frenan(sql), [("DELETE", "bloque do")])
 
     def test_linea_del_hallazgo(self):
-        rev, _ = self._rev("select 1;\n\n  drop policy p on t;\n")
+        rev, _ = self._rev("select 1;\n\n  drop -- c\n table t;\n")
         self.assertEqual(rev.hallazgos[0].linea, 3)
+
+    def test_solo_listadas_no_frenan_el_deploy(self):
+        _, ruta = self._rev("drop function f();\n")
+        with redirect_stdout(io.StringIO()) as salida:
+            self.assertEqual(revisar.main([ruta]), 0)
+        self.assertIn("no frena", salida.getvalue())
 
     def test_marca_aprueba_solo_su_archivo(self):
         aprobada, ruta_a = self._rev("-- deploy: destructiva aprobada: la columna estaba vacía en todos los ambientes\nalter table t drop column c;\n")
