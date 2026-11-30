@@ -504,6 +504,24 @@ select * from public.historial_de_acompaniamientos(campania_id, null, 1000, 1000
 - **Firma.** Agregar parámetros cambia la firma: cada función se recrea con `drop` + `create` (si quedara la firma vieja al lado, la llamada por nombre de PostgREST sería ambigua) y conserva sus privilegios (`authenticated`; `colportores_de_campania` también `service_role`). La validación vive en `validar_pagina_de_lista()`, interna (nadie la ejecuta directo). Los tests que nombran la firma (`public.<función>(uuid)`) pasan a la nueva.
 - **Qué falta en docs-organizacion.** El contrato y `esquema-datos.md` anotan los parámetros nuevos de las siete.
 
+### Cómo ve cada coordinador Reportes: columnas y gráficos guardados (`0212`, backend-supabase#325)
+
+Marta saca columnas de Reportes, ordena las que quedan y cambia un gráfico; cuando vuelve a entrar, desde otra computadora, lo encuentra igual. Jorge, que coordina lo mismo y nunca cambió nada, ve lo de todos (HU-REP-002, vista 32 · K, decisión de Cristian del 30/11). Se guarda en el servidor, no en el navegador, y es de cada coordinador: no de la campaña ni de la ciudad.
+
+```sql
+select * from public.preferencias_de_reporte();                                   -- columnas, graficos, actualizado_en ([] y [] si nunca guardó)
+select * from public.guardar_preferencias_reporte('["porCobrar","ventas"]',
+  '[{"cifra":"porcentajeRechazo","tipo":"linea","periodo":"ultimas_8"}]');       -- guarda las dos listas ENTERAS y devuelve lo guardado
+select * from public.guardar_preferencias_reporte('[]', '[]');                   -- «Restablecer»: la fila queda vacía, no se borra
+```
+
+- **Dónde.** Tabla `preferencia_reportes_coordinador`: una fila por coordinador (`usuario_id` único), con `columnas` y `graficos` (jsonb). Solo nube: no está en `sync.entidad`. `[]` = lo de todos.
+- **Quién.** RLS por dueño: lee y escribe solo su fila quien tiene el rol COORDINADOR vigente. Un ADMIN sin ese rol, un colportor, una cuenta suspendida o quien no tiene sesión no la leen ni la escriben (`42501`); nadie borra (baja lógica con `deleted_at`: una fila dada de baja se lee como vacía y vuelve al guardar). Las dos RPC son `SECURITY INVOKER`: manda la RLS.
+- **Qué se acepta (lo mismo que el panel; nada se recorta en silencio).** Columnas sin repetir: `horas`, `visitas`, `casas`, `presentaciones`, `porcentajeRechazo`, `porcentajeNoContesta`, `ventas`, `bonificables`, `monto`, `porCobrar`, y las del rango libre `diasTrabajados`, `promedio`, `acompaniadas` (COLPORTOR va siempre primera y no figura). Gráficos: objetos con exactamente `cifra` (una de esas), `tipo` (`cifra`, `barras`, `linea`) y `periodo` (`ultimas_8`, `ultimas_12`, `toda_la_campania`), hasta 20. La validación vive en `error_de_preferencia_de_reporte()` y la corre también el CHECK de la tabla (un PATCH directo no se la salta).
+- **Errores.** `42501` sin sesión o sin rol; `PR001` columnas; `PR002` gráficos; `PR003` más gráficos que el tope. Cada mensaje dice qué hacer.
+- **Informe PDF.** `informe-reportes` recibe el parámetro opcional `columnas` (las que el panel tiene en pantalla) y arma la tabla con esas: [su README](./supabase/functions/informe-reportes/README.md). La lista de columnas está en `columnas.ts` y `contrato_test.ts` la compara con la de la migración.
+- **Qué falta en docs-organizacion.** `esquema-datos.md` (la tabla deja de decir «propuesta»), «Lecturas del panel» con las dos RPC y HU-REP-002 / HU-REP-005.
+
 ## El cobro: tarjeta, transferencia y anulación (0072)
 
 Desde la migración `0072` (backend-supabase#133, decisiones de Cristian del 23/10 en front-colportores-mobile#164 y #168: «Datos cobro», «Anulación» y «Anular 72 h») `cobranza`:
