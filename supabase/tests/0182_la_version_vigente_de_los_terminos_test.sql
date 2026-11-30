@@ -4,7 +4,8 @@
 --      `terminos_version_vigente()` y los privilegios de las funciones nuevas.
 --   2. `aceptar_terminos()`: una colportora, un coordinador y un administrador aceptan la vigente (null) o una publicada por
 --      nombre; queda la fila con la hora del servidor, quién y el evento de auditoría; repetir no hace nada (ya_estaba);
---      una versión no publicada o con forma inválida: TC001 sin dejar nada; sin sesión o cuenta suspendida: 42501.
+--      una versión no publicada o con forma inválida: TC001 sin dejar nada; sin sesión: 42501 (la cuenta suspendida
+--      acepta desde la 0211: supabase/tests/0211_…).
 --   3. Sale la v2: se publica, pasa a vigente y cada rol la acepta (historial v1 + v2).
 -- Va en una transacción (audit_log solo se agrega y no se puede limpiar). El pull está en 0182_…_pull_test.sql.
 
@@ -138,15 +139,12 @@ select is(left(pg_temp.error_de($$ select * from public.aceptar_terminos('x1') $
 select is(left(pg_temp.error_de($$ select * from public.aceptar_terminos('') $$), 5), 'TC001', 'vacía: TC001');
 select ok(pg_temp.error_de($$ select * from public.aceptar_terminos('v7') $$) like 'TC001|La versión de los Términos%publicadas: v1%',
           'con un aviso que dice cuáles hay');
-select pg_temp.actuar_como(pg_temp.u('b2'));
-select is(left(pg_temp.error_de($$ select * from public.aceptar_terminos() $$), 5), '42501', 'una cuenta suspendida no acepta: 42501');
 select pg_temp.actuar_como(pg_temp.u('b3'));
 select is(pg_temp.error_de($$ select * from public.aceptar_terminos() $$) like 'ok%', true,
           'una cuenta activa sin rol sí puede (el consentimiento es de la persona, no del rol)');
 select pg_temp.sin_sesion();
 select is(left(pg_temp.error_de($$ select * from public.aceptar_terminos() $$), 5), '42501', 'sin sesión: 42501');
 select pg_temp.como_servidor();
-select is((select count(*)::int from public.consentimiento_terminos where usuario_id = pg_temp.u('b2')), 0, 'la suspendida no dejó nada');
 select is((select count(*)::int from public.consentimiento_terminos where usuario_id = pg_temp.u('b1')), 1, 'ni los errores dejaron filas de más');
 
 -- ---------------------------------------------------------------------------
