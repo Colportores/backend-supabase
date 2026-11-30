@@ -100,7 +100,7 @@ scripts/               ← db-migrate / db-test / db-test-migracion / db-lint / 
 | rama | aplica | condición |
 |---|---|---|
 | `develop` | environment `develop` | solo si la variable de repo **`DEPLOY_DEVELOP`** vale `true` |
-| `staging` | environment `staging` | siempre, con CI verde |
+| `staging` | environment `staging` | **solo a mano** (`workflow_dispatch` sobre `staging`); un push no dispara nada (decisión del 30/11: staging es el seguimiento de los evaluadores y sus migraciones se aplican a mano) |
 | `production` | environment `production` | **solo al publicar un release** (`release.yml`, con aprobación), no en cada push |
 
 El auto-deploy de `develop` va detrás de una bandera y no de un cambio de workflow: durante la fase de desarrollo conviene que cada merge deje el proyecto cloud al día, y eso deja de ser aceptable en cuanto arranque el piloto. Apagarlo es cambiar una variable:

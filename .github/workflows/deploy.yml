@@ -19,10 +19,13 @@ name: Deploy
 # workflow: durante la fase de desarrollo el proyecto cloud no tiene usuarios finales y conviene
 # que cada merge a develop lo deje al día, pero eso deja de ser aceptable en cuanto arranque el
 # piloto. Apagarlo tiene que ser cambiar una variable, no acordarse de editar este archivo.
+#
+# `staging` solo a mano (decisión del 30/11, P6 de los pendientes de releases): staging es el seguimiento de los
+# evaluadores sobre la demo y sus migraciones se aplican a mano; un push a `staging` no dispara nada.
 on:
   workflow_run:
     workflows: [CI]
-    branches: [develop, staging]
+    branches: [develop]
     types: [completed]
   workflow_dispatch:
     inputs:

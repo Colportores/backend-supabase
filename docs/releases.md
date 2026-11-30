@@ -6,7 +6,12 @@ solo lo que pasa por un **release**: un tag `vX.Y.Z` con su GitHub Release, crea
 release dispara el deploy (`.github/workflows/release.yml`): migraciones con `supabase db push` y Edge Functions.
 
 La demo / staging (`ohdsavwpasfpapbyutrv`) **nunca** es destino de `release.yml`, y `deploy.yml` (develop y staging)
-**nunca** toca producción: los dos workflows lo verifican antes de llamar al CLI.
+**nunca** toca producción: los dos workflows lo verifican antes de llamar al CLI. `deploy.yml` corre solo con cada
+push a `develop` (si `DEPLOY_DEVELOP` vale `true`); staging es **solo a mano** (decisión del 30/11).
+
+**La integración GitHub de Supabase** (check «Supabase Preview») está conectada al proyecto de la demo. Antes del primer
+develop → production, revisá en el panel de ese proyecto (Project Settings → Integrations → GitHub) que no despliegue
+a su «production branch»: sería un segundo camino de deploy, a la demo y sin ninguno de estos frenos.
 
 ## Cómo se versiona
 
@@ -131,8 +136,9 @@ supabase db dump --linked --data-only -f respaldo-vX.Y.Z-datos.sql
 supabase db dump --linked --role-only -f respaldo-vX.Y.Z-roles.sql
 ```
 
-Guardalo cifrado y fuera del repo. Además, los respaldos del propio Supabase (diarios en el plan Pro; PITR si se
-contrata): verificá en Database → Backups que el último sea de hoy antes de aprobar el deploy.
+Guardalo cifrado y fuera del repo. **Con el plan Free (el de hoy) Supabase no guarda respaldos diarios: este volcado es
+el único respaldo.** Si el proyecto pasa a Pro (diarios; PITR aparte), verificá además en Database → Backups que el
+último sea de hoy antes de aprobar el deploy.
 
 ## Rollback y hotfix
 
