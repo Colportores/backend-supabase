@@ -55,9 +55,9 @@ select pg_temp.u(x.s), r.id
   join public.rol r on r.codigo = x.codigo;
 
 insert into public.pais (id, nombre, iso_code) values (pg_temp.u('c0'), 'Pais precio34', 'ZQ');
-insert into public.ciudad (id, nombre, pais_id, lat_centro, lon_centro) values
-  (pg_temp.u('c1'), 'Ciudad c1 precio34', pg_temp.u('c0'), -34.9, -56.2),
-  (pg_temp.u('c2'), 'Ciudad c2 precio34', pg_temp.u('c0'), -34.7, -56.1);
+insert into public.ciudad (id, nombre, departamento, pais_id, lat_centro, lon_centro) values
+  (pg_temp.u('c1'), 'Ciudad c1 precio34', 'Departamento de prueba', pg_temp.u('c0'), -34.9, -56.2),
+  (pg_temp.u('c2'), 'Ciudad c2 precio34', 'Departamento de prueba', pg_temp.u('c0'), -34.7, -56.1);
 insert into public.campania (id, nombre, tipo, fecha_inicio, fecha_fin, coordinador_id) values
   (pg_temp.u('e1'), 'e1 precio34', 'VERANO', public.hoy_montevideo() - 10, public.hoy_montevideo() + 30, pg_temp.u('a1')),
   (pg_temp.u('e2'), 'e2 precio34', 'VERANO', public.hoy_montevideo() - 10, public.hoy_montevideo() + 30, null);
@@ -68,7 +68,7 @@ insert into public.campania_ciudad (id, campania_id, ciudad_id) values
 insert into public.campania_colportor (campania_id, usuario_id) values
   (pg_temp.u('e1'), pg_temp.u('b1')),
   (pg_temp.u('e2'), pg_temp.u('b2'));
-insert into public.producto (id, nombre, tipo) values (pg_temp.u('a1'), 'Libro precio34', 'LIBRO');
+insert into public.producto (id, nombre, categoria) values (pg_temp.u('a1'), 'Libro precio34', 'ESPIRITUALES');
 insert into public.precio_por_ciudad (id, producto_id, campania_ciudad_id, precio_venta, valido_desde) values
   (pg_temp.u('01'), pg_temp.u('a1'), pg_temp.u('f1'), 25000, '2026-01-01'),
   (pg_temp.u('02'), pg_temp.u('a1'), pg_temp.u('f2'), 27000, '2026-01-01'),

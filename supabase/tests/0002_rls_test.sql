@@ -10,9 +10,9 @@ insert into auth.users (id, instance_id, aud, role, email, encrypted_password, c
   ('01920000-0000-7000-8000-0000000000a2', '00000000-0000-0000-0000-000000000000', 'authenticated', 'authenticated', 'beto@example.com', 'x', now(), now());
 
 insert into public.pais (id, nombre, iso_code) values ('01920000-0000-7000-8000-0000000000c0', 'Uruguay', 'UY');
-insert into public.ciudad (id, nombre, pais_id, lat_centro, lon_centro) values
-  ('01920000-0000-7000-8000-0000000000c1', 'Montevideo', '01920000-0000-7000-8000-0000000000c0', -34.9, -56.16),
-  ('01920000-0000-7000-8000-0000000000c2', 'Canelones',  '01920000-0000-7000-8000-0000000000c0', -34.52, -56.28);
+insert into public.ciudad (id, nombre, departamento, pais_id, lat_centro, lon_centro) values
+  ('01920000-0000-7000-8000-0000000000c1', 'Montevideo', 'Departamento de prueba', '01920000-0000-7000-8000-0000000000c0', -34.9, -56.16),
+  ('01920000-0000-7000-8000-0000000000c2', 'Canelones', 'Departamento de prueba',  '01920000-0000-7000-8000-0000000000c0', -34.52, -56.28);
 -- Desde 0008 toda zona es de una ciudad de una campaña (campania_ciudad) y tiene forma.
 insert into public.campania (id, nombre, tipo, fecha_inicio) values
   ('01920000-0000-7000-8000-0000000000b0', 'Campaña fixture', 'PERMANENTE', current_date - 30);
@@ -26,7 +26,7 @@ insert into public.campania_colportor (campania_id, usuario_id, zona_id) values
   ('01920000-0000-7000-8000-0000000000b0', '01920000-0000-7000-8000-0000000000a1', '01920000-0000-7000-8000-0000000000d1'),
   ('01920000-0000-7000-8000-0000000000b0', '01920000-0000-7000-8000-0000000000a2', '01920000-0000-7000-8000-0000000000d2');
 
-insert into public.producto (id, nombre, tipo) values ('01920000-0000-7000-8000-0000000000e1', 'Libro', 'LIBRO');
+insert into public.producto (id, nombre, categoria) values ('01920000-0000-7000-8000-0000000000e1', 'Libro', 'ESPIRITUALES');
 
 -- --- helper: actuar como un usuario autenticado --------------------------------
 -- Se setean las dos formas del claim: `request.jwt.claims` (PostgREST ≥ 9, auth.uid() de los
@@ -74,7 +74,7 @@ select throws_ok(
 
 select is((select count(*) from public.producto), 1::bigint, 'Ana lee el catálogo');
 select throws_ok(
-  $$ insert into public.producto (nombre, tipo) values ('Pirata', 'LIBRO') $$,
+  $$ insert into public.producto (nombre, categoria) values ('Pirata', 'ESPIRITUALES') $$,
   '42501', null,
   'Ana (sin rol ADMIN) NO puede escribir el catálogo'
 );

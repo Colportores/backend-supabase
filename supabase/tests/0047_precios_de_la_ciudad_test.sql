@@ -102,10 +102,10 @@ select pg_temp.u('a4'), r.id, now() - interval '10 days', now() - interval '1 da
 update public.usuario set deleted_at = now() where id = pg_temp.u('a5');
 
 insert into public.pais (id, nombre, iso_code) values (pg_temp.u('c0'), 'Pais precios47', 'ZQ');
-insert into public.ciudad (id, nombre, pais_id, lat_centro, lon_centro) values
-  (pg_temp.u('c1'), 'Montevideo precios47', pg_temp.u('c0'), -34.90, -56.16),
-  (pg_temp.u('c2'), 'Salto precios47',      pg_temp.u('c0'), -31.40, -57.96),
-  (pg_temp.u('c3'), 'Paysandu precios47',   pg_temp.u('c0'), -32.32, -58.08);
+insert into public.ciudad (id, nombre, departamento, pais_id, lat_centro, lon_centro) values
+  (pg_temp.u('c1'), 'Montevideo precios47', 'Departamento de prueba', pg_temp.u('c0'), -34.90, -56.16),
+  (pg_temp.u('c2'), 'Salto precios47', 'Departamento de prueba',      pg_temp.u('c0'), -31.40, -57.96),
+  (pg_temp.u('c3'), 'Paysandu precios47', 'Departamento de prueba',   pg_temp.u('c0'), -32.32, -58.08);
 insert into public.campania (id, nombre, tipo, fecha_inicio, fecha_fin, coordinador_id, deleted_at) values
   (pg_temp.u('e1'), 'e1 precios47', 'VERANO', pg_temp.h() - 10, pg_temp.h() + 30, pg_temp.u('a1'), null),
   (pg_temp.u('e2'), 'e2 precios47', 'VERANO', pg_temp.h() - 10, pg_temp.h() + 30, pg_temp.u('a2'), null),
@@ -127,20 +127,20 @@ insert into public.campania_colportor (campania_id, usuario_id, zona_id) values
 
 -- Catálogo. El sufijo « t47» identifica a los de este test (la base puede tener otros). Prod 04, 05
 -- y 02 son bonificables. Prod 08 está dado de baja; la colección 4 también.
-insert into public.producto (id, nombre, tipo, es_bonificable, deleted_at) values
-  (pg_temp.u('11'), 'Prod 01 t47', 'LIBRO', false, null),
-  (pg_temp.u('12'), 'Prod 02 t47', 'LIBRO', true,  null),
-  (pg_temp.u('13'), 'Prod 03 t47', 'LIBRO', false, null),
-  (pg_temp.u('14'), 'Prod 04 t47', 'LIBRO', true,  null),
-  (pg_temp.u('15'), 'Prod 05 t47', 'LIBRO', true,  null),
-  (pg_temp.u('16'), 'Prod 06 t47', 'LIBRO', false, null),
-  (pg_temp.u('17'), 'Prod 07 t47', 'LIBRO', false, null),
-  (pg_temp.u('18'), 'Prod 08 t47', 'LIBRO', false, now()),
-  (pg_temp.u('19'), 'Prod 09 t47', 'LIBRO', false, null),
-  (pg_temp.u('1a'), 'Prod 10 t47', 'LIBRO', false, null),
-  (pg_temp.u('1b'), 'Prod 11 t47', 'LIBRO', false, null),
-  (pg_temp.u('1c'), 'Gemelo t47',  'LIBRO', false, null),
-  (pg_temp.u('1d'), 'Gemelo t47',  'LIBRO', false, null);
+insert into public.producto (id, nombre, categoria, es_bonificable, deleted_at) values
+  (pg_temp.u('11'), 'Prod 01 t47', 'ESPIRITUALES', false, null),
+  (pg_temp.u('12'), 'Prod 02 t47', 'BONIFICABLES', true,  null),
+  (pg_temp.u('13'), 'Prod 03 t47', 'ESPIRITUALES', false, null),
+  (pg_temp.u('14'), 'Prod 04 t47', 'BONIFICABLES', true,  null),
+  (pg_temp.u('15'), 'Prod 05 t47', 'BONIFICABLES', true,  null),
+  (pg_temp.u('16'), 'Prod 06 t47', 'ESPIRITUALES', false, null),
+  (pg_temp.u('17'), 'Prod 07 t47', 'ESPIRITUALES', false, null),
+  (pg_temp.u('18'), 'Prod 08 t47', 'ESPIRITUALES', false, now()),
+  (pg_temp.u('19'), 'Prod 09 t47', 'ESPIRITUALES', false, null),
+  (pg_temp.u('1a'), 'Prod 10 t47', 'ESPIRITUALES', false, null),
+  (pg_temp.u('1b'), 'Prod 11 t47', 'ESPIRITUALES', false, null),
+  (pg_temp.u('1c'), 'Gemelo t47',  'ESPIRITUALES', false, null),
+  (pg_temp.u('1d'), 'Gemelo t47',  'ESPIRITUALES', false, null);
 insert into public.coleccion (id, nombre, deleted_at) values
   (pg_temp.u('d1'), 'Aaa Col 1 t47', null),
   (pg_temp.u('d2'), 'Aaa Col 2 t47', null),
@@ -208,8 +208,8 @@ select is(pg_get_function_arguments('public.precios_de_la_ciudad(uuid,date)'::re
           'p_campania_ciudad_id uuid, p_fecha date DEFAULT NULL::date',
           'recibe la ciudad de la campaña y, si se quiere, la fecha');
 select is(pg_get_function_result('public.precios_de_la_ciudad(uuid,date)'::regprocedure),
-          'TABLE(tipo text, id uuid, nombre text, es_bonificable boolean, precio_general integer, precio_modificado integer, precio_vigente integer, origen text, valido_desde date, valido_hasta date)',
-          'la forma de la respuesta (importes en centavos; nada de personas ni de clientes)');
+          'TABLE(tipo text, id uuid, nombre text, es_bonificable boolean, precio_general integer, precio_modificado integer, precio_vigente integer, origen text, valido_desde date, valido_hasta date, componentes_de_baja integer, libros_a_elegir integer, categoria text, codigo_editor text)',
+          'la forma de la respuesta (importes en centavos y, desde la 0057, los componentes de baja de un combo y, desde la 0071, los libros a elegir y, desde la 0171, la categoría y el código del editor; nada de personas ni de clientes)');
 select is((select p.prosecdef from pg_proc p where p.oid = 'public.precios_de_la_ciudad(uuid,date)'::regprocedure),
           true, 'es SECURITY DEFINER: el permiso lo decide la función y el rechazo trae su motivo');
 select is((select p.provolatile::text from pg_proc p where p.oid = 'public.precios_de_la_ciudad(uuid,date)'::regprocedure),
@@ -404,18 +404,18 @@ select is((select r.es_bonificable from public.precios_de_la_ciudad(pg_temp.u('f
 -- Productos antes que colecciones, por nombre; a igual nombre, por id.
 select is((select string_agg(r.nombre, '|' order by r.n)
              from public.precios_de_la_ciudad(pg_temp.u('f1')) with ordinality
-                  as r(tipo, id, nombre, es_bonificable, precio_general, precio_modificado, precio_vigente, origen, valido_desde, valido_hasta, n)
+                  as r(tipo, id, nombre, es_bonificable, precio_general, precio_modificado, precio_vigente, origen, valido_desde, valido_hasta, componentes_de_baja, libros_a_elegir, categoria, codigo_editor, n)
             where r.nombre like '%t47'),
           'Gemelo t47|Gemelo t47|Prod 01 t47|Prod 02 t47|Prod 03 t47|Prod 04 t47|Prod 05 t47|Prod 06 t47|Prod 07 t47|Prod 09 t47|Prod 10 t47|Prod 11 t47|Aaa Col 1 t47|Aaa Col 2 t47|Aaa Col 3 t47',
           'orden: los productos por nombre y después las colecciones por nombre (aunque su nombre sea anterior)');
 select is((select array_agg(r.id order by r.n)
              from public.precios_de_la_ciudad(pg_temp.u('f1')) with ordinality
-                  as r(tipo, id, nombre, es_bonificable, precio_general, precio_modificado, precio_vigente, origen, valido_desde, valido_hasta, n)
+                  as r(tipo, id, nombre, es_bonificable, precio_general, precio_modificado, precio_vigente, origen, valido_desde, valido_hasta, componentes_de_baja, libros_a_elegir, categoria, codigo_editor, n)
             where r.nombre = 'Gemelo t47'),
           array[pg_temp.u('1c'), pg_temp.u('1d')], 'a igual nombre, por id');
 select ok((select max(r.n) filter (where r.tipo = 'PRODUCTO') < min(r.n) filter (where r.tipo = 'COLECCION')
              from public.precios_de_la_ciudad(pg_temp.u('f1')) with ordinality
-                  as r(tipo, id, nombre, es_bonificable, precio_general, precio_modificado, precio_vigente, origen, valido_desde, valido_hasta, n)),
+                  as r(tipo, id, nombre, es_bonificable, precio_general, precio_modificado, precio_vigente, origen, valido_desde, valido_hasta, componentes_de_baja, libros_a_elegir, categoria, codigo_editor, n)),
           'todos los productos del catálogo van antes que todas las colecciones');
 
 -- ---------------------------------------------------------------------------
@@ -513,7 +513,7 @@ create or replace function pg_temp.todo(p_cc text, p_fecha date default null) re
                               coalesce((r.valido_hasta - pg_temp.h())::text, '~')),
                     E'\n' order by r.n)
     from public.precios_de_la_ciudad(pg_temp.u(p_cc), p_fecha) with ordinality
-         as r(tipo, id, nombre, es_bonificable, precio_general, precio_modificado, precio_vigente, origen, valido_desde, valido_hasta, n)
+         as r(tipo, id, nombre, es_bonificable, precio_general, precio_modificado, precio_vigente, origen, valido_desde, valido_hasta, componentes_de_baja, libros_a_elegir, categoria, codigo_editor, n)
    where r.nombre like '%t47';
 $$;
 select pg_temp.actuar_como(pg_temp.u('ad'));

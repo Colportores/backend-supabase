@@ -26,11 +26,13 @@ insert into auth.users (id, instance_id, aud, role, email, encrypted_password, c
 
 insert into public.pais (id, nombre, iso_code) values
   ('01920000-0000-7000-8000-0000000004c0', 'Uruguay', 'UY');
-insert into public.ciudad (id, nombre, pais_id, lat_centro, lon_centro) values
-  ('01920000-0000-7000-8000-0000000004c1', 'Montevideo', '01920000-0000-7000-8000-0000000004c0', -34.9, -56.16);
+insert into public.ciudad (id, nombre, departamento, pais_id, lat_centro, lon_centro) values
+  ('01920000-0000-7000-8000-0000000004c1', 'Montevideo', 'Departamento de prueba', '01920000-0000-7000-8000-0000000004c0', -34.9, -56.16);
 -- Desde 0008 toda zona es de una ciudad de una campaña (campania_ciudad) y tiene forma.
+-- Desde 0115 el servidor no acepta una jornada anterior al inicio de la campaña del colportor: las jornadas
+-- de este archivo son del 2026-09-02, así que la campaña empieza antes y con fecha fija (no relativa a hoy).
 insert into public.campania (id, nombre, tipo, fecha_inicio) values
-  ('01920000-0000-7000-8000-0000000004b0', 'Campaña sync', 'PERMANENTE', current_date - 30);
+  ('01920000-0000-7000-8000-0000000004b0', 'Campaña sync', 'PERMANENTE', date '2026-09-01');
 insert into public.campania_ciudad (id, campania_id, ciudad_id) values
   ('01920000-0000-7000-8000-0000000004b1', '01920000-0000-7000-8000-0000000004b0', '01920000-0000-7000-8000-0000000004c1');
 insert into public.zona (id, nombre, campania_ciudad_id, tipo_forma, centro_lat, centro_lon, radio_m) values
@@ -41,8 +43,8 @@ insert into public.campania_colportor (campania_id, usuario_id, zona_id) values
   ('01920000-0000-7000-8000-0000000004b0', '01920000-0000-7000-8000-0000000004a1', '01920000-0000-7000-8000-0000000004d1'),
   ('01920000-0000-7000-8000-0000000004b0', '01920000-0000-7000-8000-0000000004a2', '01920000-0000-7000-8000-0000000004d2');
 
-insert into public.producto (id, nombre, tipo) values
-  ('01920000-0000-7000-8000-0000000004e1', 'El Deseado de Todas las Gentes', 'LIBRO');
+insert into public.producto (id, nombre, categoria) values
+  ('01920000-0000-7000-8000-0000000004e1', 'El Deseado de Todas las Gentes', 'ESPIRITUALES');
 
 create or replace function pg_temp.actuar_como(p_uid uuid) returns void language plpgsql as $$
 begin
@@ -184,7 +186,7 @@ select is(
 select is(
   sync.push($$[{"client_op_id":"01920000-0000-7000-8000-000000004b05","entity":"producto",
                 "op":"insert","payload":{"id":"01920000-0000-7000-8000-0000000004e9",
-                "nombre":"Pirata","tipo":"LIBRO"}}]$$::jsonb) #>> '{results,0,code}',
+                "nombre":"Pirata","categoria":"ESPIRITUALES"}}]$$::jsonb) #>> '{results,0,code}',
   'ENTIDAD_DE_SOLO_LECTURA',
   'una entidad pull no se puede escribir: la réplica es de solo lectura (contrato §2)'
 );

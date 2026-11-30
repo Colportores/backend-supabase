@@ -17,6 +17,7 @@ name: Mapas
 # NO necesita secretos nuevos. Usa los del environment de deploy.yml:
 #   SUPABASE_PROJECT_ID    → de ahí sale la URL del proyecto (https://<id>.supabase.co);
 #   SUPABASE_ACCESS_TOKEN  → con él el CLI pide la clave de servicio, que no se guarda en ningún lado.
+#                            Solo lo ve el CLI: se hace `unset` antes de correr el publicador.
 # Si el environment tiene además SUPABASE_SERVICE_ROLE_KEY (o SUPABASE_URL, por si el proyecto
 # tiene dominio propio), se usan esos y no se llama a la API.
 #
@@ -41,6 +42,10 @@ on:
         options: [todo, estilo, ciudades, zonas]
       ciudad:
         description: Solo esta ciudad (su nombre en minúsculas, sin tildes y con guiones, p. ej. montevideo). Vacío = todas las que tienen rectángulo en public.ciudad
+        required: false
+        type: string
+      pais:
+        description: País de las ciudades que se publican (ISO 3166-1 de dos letras, p. ej. AR). Vacío = UY
         required: false
         type: string
       zona:
@@ -147,6 +152,7 @@ jobs:
           # La corrida programada no tiene inputs: publica solo las zonas.
           SOLO: ${{ inputs.solo || 'zonas' }}
           CIUDAD: ${{ inputs.ciudad }}
+          PAIS: ${{ inputs.pais }}
           ZONA: ${{ inputs.zona }}
           REGENERAR: ${{ inputs.regenerar }}
           BUILD: ${{ inputs.build }}
@@ -164,12 +170,16 @@ jobs:
             echo "::add-mask::$key"
             export SUPABASE_SERVICE_ROLE_KEY="$key"
           fi
+          # El token de gestión de toda la cuenta ya cumplió (pedir la clave): el publicador no lo usa, así que no
+          # llega al entorno de `node` ni al de `pmtiles` (backend-supabase#76).
+          unset SUPABASE_ACCESS_TOKEN
           # Lo único que sigue: la dirección del proyecto (no es secreta), para el paso de verificación.
           echo "SUPABASE_URL=$SUPABASE_URL" >> "$GITHUB_ENV"
 
           args=(publicar)
           if [ "$SOLO" != "todo" ]; then args+=(--solo "$SOLO"); fi
           if [ -n "$CIUDAD" ]; then args+=(--ciudad "$CIUDAD"); fi
+          if [ -n "$PAIS" ]; then args+=(--pais "$PAIS"); fi
           if [ -n "$ZONA" ]; then args+=(--zona "$ZONA"); fi
           if [ "$REGENERAR" = "true" ]; then args+=(--regenerar); fi
           if [ -n "$BUILD" ]; then args+=(--build "$BUILD"); fi

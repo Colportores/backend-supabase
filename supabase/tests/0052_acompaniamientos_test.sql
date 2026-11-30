@@ -5,7 +5,7 @@
 -- escritura no; qué cuenta como un acompañamiento de la campaña (fechas, baja de la inscripción,
 -- jornadas abiertas o dadas de baja, el día de Montevideo); los días sin acompañar (desde el
 -- último o desde el inicio de la campaña) y el orden; el historial; cada error de la escritura
--- (JO001..JO004, CZ011, 22023) sin tocar la fila; la idempotencia; que las lecturas reflejan lo
+-- (JO001, JO002, JO004, CZ011, 22023; JO003 ya no existe desde la 0177) sin tocar la fila; la idempotencia; que las lecturas reflejan lo
 -- escrito; que no se devuelve nada de más.
 begin;
 select * from no_plan();
@@ -130,8 +130,8 @@ select pg_temp.u('a4'), r.id, now() - interval '10 days', now() - interval '1 da
   from public.rol r where r.codigo = 'COORDINADOR';
 
 insert into public.pais (id, nombre, iso_code) values (pg_temp.u('c0'), 'Pais acomp', 'ZR');
-insert into public.ciudad (id, nombre, pais_id, lat_centro, lon_centro, zoom_inicial) values
-  (pg_temp.u('c1'), 'Ciudad uno q97', pg_temp.u('c0'), -34.91, -56.18, 13);
+insert into public.ciudad (id, nombre, departamento, pais_id, lat_centro, lon_centro, zoom_inicial) values
+  (pg_temp.u('c1'), 'Ciudad uno q97', 'Departamento de prueba', pg_temp.u('c0'), -34.91, -56.18, 13);
 
 insert into public.campania (id, nombre, tipo, fecha_inicio, fecha_fin, coordinador_id, deleted_at) values
   (pg_temp.u('e1'), 'En curso', 'VERANO', pg_temp.hoy() - 60, null,         pg_temp.u('a1'), null),
@@ -231,51 +231,54 @@ select is((select array(select k from jsonb_object_keys(
 select is((select array(select k from jsonb_object_keys(
                   (select to_jsonb(r) from public.historial_de_acompaniamientos(pg_temp.u('e1')) r limit 1)) k
                  order by k collate "C")),
-          array['acompaniante_apellido','acompaniante_id','acompaniante_nombre','apellido','colportor_id',
-                'dia','en_curso','horas','jornada_id','nombre'],
-          'el historial trae el día, las horas y quién acompañó: ni la hora de inicio, ni clientes, ni email');
+          array['acompaniamiento_cargado_por','acompaniamiento_cargado_por_apellido','acompaniamiento_cargado_por_nombre',
+                'acompaniamiento_nota','acompaniamiento_origen','acompaniante_apellido','acompaniante_id',
+                'acompaniante_nombre','apellido','colportor_id','dia','en_curso','horas','jornada_id','nombre'],
+          'el historial trae el día, las horas, quién acompañó, de dónde salió el dato, la nota y quién la cargó: ni la hora de inicio, ni clientes, ni email');
 select is((select array(select k from jsonb_object_keys(
                   (select to_jsonb(r) from public.jornadas_cerradas_de_colportor(pg_temp.u('e1'), pg_temp.u('b1')) r limit 1)) k
                  order by k collate "C")),
-          array['acompaniante_apellido','acompaniante_id','acompaniante_nombre','dia','horas','jornada_id'],
-          'las jornadas traen el día, las horas y quién acompañó: ni la hora de inicio ni clientes');
+          array['acompaniamiento_cargado_por','acompaniamiento_cargado_por_apellido','acompaniamiento_cargado_por_nombre',
+                'acompaniamiento_nota','acompaniamiento_origen','acompaniante_apellido','acompaniante_id',
+                'acompaniante_nombre','dia','horas','jornada_id'],
+          'las jornadas traen el día, las horas, quién acompañó, el origen y la nota: ni la hora de inicio ni clientes');
 select is((select array(select k from jsonb_object_keys(
                   (select to_jsonb(r) from public.agregar_acompaniamiento(pg_temp.u('e1'), pg_temp.u('f7')) r limit 1)) k
                  order by k collate "C")),
-          array['acompaniante_apellido','acompaniante_id','acompaniante_nombre','colportor_id','dia',
-                'jornada_id','ya_estaba'],
-          'agregar devuelve la jornada, el día y quién acompañó');
+          array['acompaniamiento_nota','acompaniamiento_origen','acompaniante_apellido','acompaniante_id',
+                'acompaniante_nombre','colportor_id','dia','jornada_id','ya_estaba'],
+          'agregar devuelve la jornada, el día, quién acompañó, el origen y la nota');
 select pg_temp.actuar_como_servidor();
 -- El anterior agregó a7 a f7: lo deshago para que los casos de abajo partan de las fixtures.
 update public.jornada set acompaniante_id = null where id = pg_temp.u('f7');
 
 select is((select array_agg(p order by p collate "C") from (
             select format('%s:%s:%s', f, has_function_privilege(r, f, 'execute'), r) p
-              from unnest(array['public.acompaniamientos_por_colportor(uuid)',
-                                'public.historial_de_acompaniamientos(uuid,uuid)',
-                                'public.agregar_acompaniamiento(uuid,uuid)',
-                                'public.jornadas_cerradas_de_colportor(uuid,uuid)']) f
+              from unnest(array['public.acompaniamientos_por_colportor(uuid,integer,integer)',
+                                'public.historial_de_acompaniamientos(uuid,uuid,integer,integer)',
+                                'public.agregar_acompaniamiento(uuid,uuid,uuid,text)',
+                                'public.jornadas_cerradas_de_colportor(uuid,uuid,integer,integer)']) f
              cross join unnest(array['anon','authenticated','service_role']) r) q),
           array[
-            'public.acompaniamientos_por_colportor(uuid):f:anon',
-            'public.acompaniamientos_por_colportor(uuid):f:service_role',
-            'public.acompaniamientos_por_colportor(uuid):t:authenticated',
-            'public.agregar_acompaniamiento(uuid,uuid):f:anon',
-            'public.agregar_acompaniamiento(uuid,uuid):f:service_role',
-            'public.agregar_acompaniamiento(uuid,uuid):t:authenticated',
-            'public.historial_de_acompaniamientos(uuid,uuid):f:anon',
-            'public.historial_de_acompaniamientos(uuid,uuid):f:service_role',
-            'public.historial_de_acompaniamientos(uuid,uuid):t:authenticated',
-            'public.jornadas_cerradas_de_colportor(uuid,uuid):f:anon',
-            'public.jornadas_cerradas_de_colportor(uuid,uuid):f:service_role',
-            'public.jornadas_cerradas_de_colportor(uuid,uuid):t:authenticated'],
+            'public.acompaniamientos_por_colportor(uuid,integer,integer):f:anon',
+            'public.acompaniamientos_por_colportor(uuid,integer,integer):f:service_role',
+            'public.acompaniamientos_por_colportor(uuid,integer,integer):t:authenticated',
+            'public.agregar_acompaniamiento(uuid,uuid,uuid,text):f:anon',
+            'public.agregar_acompaniamiento(uuid,uuid,uuid,text):f:service_role',
+            'public.agregar_acompaniamiento(uuid,uuid,uuid,text):t:authenticated',
+            'public.historial_de_acompaniamientos(uuid,uuid,integer,integer):f:anon',
+            'public.historial_de_acompaniamientos(uuid,uuid,integer,integer):f:service_role',
+            'public.historial_de_acompaniamientos(uuid,uuid,integer,integer):t:authenticated',
+            'public.jornadas_cerradas_de_colportor(uuid,uuid,integer,integer):f:anon',
+            'public.jornadas_cerradas_de_colportor(uuid,uuid,integer,integer):f:service_role',
+            'public.jornadas_cerradas_de_colportor(uuid,uuid,integer,integer):t:authenticated'],
           'las cuatro son solo para authenticated');
 select is((select array_agg(format('%s:%s', r, has_function_privilege(r, 'public.jornadas_acompaniadas_de_campania(uuid)', 'execute')) order by r)
              from unnest(array['anon','authenticated','service_role']) r),
           array['anon:f','authenticated:f','service_role:f'],
           'la interna no la ejecuta nadie desde afuera');
 select is((select prosecdef and proconfig = array['search_path=""'] from pg_proc
-            where oid = 'public.agregar_acompaniamiento(uuid,uuid)'::regprocedure),
+            where oid = 'public.agregar_acompaniamiento(uuid,uuid,uuid,text)'::regprocedure),
           true, 'agregar es SECURITY DEFINER con search_path vacío');
 
 -- ---------------------------------------------------------------------------
@@ -438,8 +441,10 @@ select is(pg_temp.jornadas('e7', 'b7'), '-5|1.00|null',
           'Reasignada: solo la jornada posterior a la inscripción (93), no 91 ni 92');
 select is(pg_temp.historial('e7', 'b7'), '(vacío)',
           'Reasignada: el acompañamiento de la otra campaña (91) no aparece en el historial');
-select is(pg_temp.fila('e7', 'b7'), format('0|null|60|%s|(sin ciudad)', pg_temp.hoy() - 60),
-          'Reasignada: el acompañamiento de la otra campaña no cuenta ni mueve los días sin acompañar');
+-- 0100 («Días acomp.», decisión del 23/10): quien nunca fue acompañado se cuenta desde que se sumó (hace 10
+-- días), no desde el inicio de la campaña (hace 60).
+select is(pg_temp.fila('e7', 'b7'), format('0|null|10|%s|(sin ciudad)', pg_temp.hoy() - 10),
+          'Reasignada: el acompañamiento de la otra campaña no cuenta, y los días se cuentan desde que se sumó');
 select is((select count(*) from public.historial_de_acompaniamientos(pg_temp.u('e7'))), 0::bigint,
           'Reasignada: tampoco en el historial de todos');
 
@@ -453,8 +458,6 @@ grant select on pg_temp.antes to authenticated;
 select pg_temp.actuar_como(pg_temp.u('a1'));
 
 -- Los errores de la jornada, y que ninguno toca nada.
-select is(split_part(pg_temp.agregar('e1', 'f2'), '|', 1), 'JO003', 'f2 ya está acompañada por otra persona: JO003');
-select alike(pg_temp.agregar('e1', 'f2'), '%Nora Quiroga%', 'y el aviso dice quién');
 select is(split_part(pg_temp.agregar('e1', 'fe'), '|', 1), 'JO002', 'una jornada abierta sin acompañante: JO002');
 select is(split_part(pg_temp.agregar('e1', 'f4'), '|', 1), 'JO002', 'una jornada abierta ya acompañada por mí: JO002 (la abierta va primero)');
 select is(split_part(pg_temp.agregar('e1', 'f5'), '|', 1), 'JO001', 'una jornada de antes de la campaña: JO001');
@@ -480,6 +483,15 @@ select is((select count(*) from public.jornada j join pg_temp.antes a using (id)
 
 -- Agregar de verdad.
 select pg_temp.actuar_como(pg_temp.u('a1'));
+-- 0176/0177 (#254, «Dos acomp.»): f2 ya está acompañada por Nora; a1 se suma como segundo acompañante (antes: JO003).
+select is(split_part(pg_temp.agregar('e1', 'f2'), '|', 1), 'false', 'f2 ya está acompañada por otra persona: a1 se suma como segundo acompañante (ya no hay JO003)');
+select pg_temp.actuar_como_servidor();
+select is((select count(*) from public.jornada_acompaniante where jornada_id = pg_temp.u('f2') and deleted_at is null), 2::bigint,
+          'y f2 queda con los dos acompañantes');
+select is((select j.acompaniante_id from public.jornada j where j.id = pg_temp.u('f2')),
+          (select a.acompaniante_id from pg_temp.antes a where a.id = pg_temp.u('f2')),
+          'la columna de la jornada sigue en el primero (Nora): una jornada acompañada cuenta una sola vez');
+select pg_temp.actuar_como(pg_temp.u('a1'));
 select is(pg_temp.agregar('e1', 'f7'), 'false|Mariela Pereyra|' || (pg_temp.hoy() - 2),
           'f7 (b2, hace 2 días) queda acompañada por a1: ya_estaba false');
 select pg_temp.actuar_como_servidor();
@@ -498,9 +510,12 @@ select pg_temp.actuar_como_servidor();
 select is((select j.sync_version - a.sync_version from public.jornada j join pg_temp.antes a using (id) where j.id = pg_temp.u('f7')),
           1::bigint, 'y la versión no sube otra vez');
 
--- Otro coordinador (el ADMIN) ya no puede pisarla.
+-- Otro coordinador (el ADMIN) no pisa el de a1: se suma al lado (0176, ya no hay JO003).
 select pg_temp.actuar_como(pg_temp.u('ad'));
-select is(split_part(pg_temp.agregar('e1', 'f7'), '|', 1), 'JO003', 'el ADMIN no pisa el acompañamiento de a1: JO003');
+select is(split_part(pg_temp.agregar('e1', 'f7'), '|', 1), 'false', 'el ADMIN se suma a f7 sin pisar el acompañamiento de a1');
+select pg_temp.actuar_como_servidor();
+select is((select j.acompaniante_id from public.jornada j where j.id = pg_temp.u('f7')), pg_temp.u('a1'), 'y f7 sigue con a1 como primer acompañante');
+select pg_temp.actuar_como(pg_temp.u('ad'));
 -- ...pero sí agrega el suyo en una jornada libre, y es el que queda.
 select is(pg_temp.agregar('e1', 'f8'), 'false|Admin Zeta|' || (pg_temp.hoy() - 1), 'el ADMIN agrega el suyo en f8');
 -- La jornada que cruza la medianoche cuenta en el día en que empezó (hace 6 días, no hace 5).
@@ -520,9 +535,9 @@ select is(pg_temp.fila('e1', 'b2'),
           format('3|%s|1|%s|Ciudad uno q97', pg_temp.hoy() - 1, pg_temp.hoy() - 1),
           'b2 ahora tiene 3 acompañamientos y el último hace 1 día');
 select is(pg_temp.historial('e1', 'b2'),
-          '-1|1.00|false|Admin;-2|3.00|false|Mariela;-6|3.00|false|Admin',
+          '-1|1.00|false|Admin;-2|3.00|false|Mariela;-2|3.00|false|Admin;-6|3.00|false|Admin',
           'el historial de b2, con la de la medianoche el día en que empezó');
-select is(pg_temp.jornadas('e1', 'b2'), '-1|1.00|Admin;-2|3.00|Mariela;-6|3.00|Admin',
+select is(pg_temp.jornadas('e1', 'b2'), '-1|1.00|Admin;-2|3.00|Mariela;-2|3.00|Admin;-6|3.00|Admin',
           'y las jornadas de b2 muestran ahora quién las acompañó');
 -- b1: f3 (hace 20) entra y queda entre las anteriores.
 select is(pg_temp.fila('e1', 'b1'),
