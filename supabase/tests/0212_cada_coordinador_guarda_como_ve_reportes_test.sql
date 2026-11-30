@@ -214,6 +214,14 @@ select pg_temp.actuar_como(pg_temp.u('c2'));
 select is((select count(*)::int from public.preferencia_reportes_coordinador where usuario_id = pg_temp.u('c1')), 0, 'Jorge no lee la fila de Marta');
 with u as (update public.preferencia_reportes_coordinador set columnas = '["horas"]' where usuario_id = pg_temp.u('c1') returning 1)
 select is((select count(*)::int from u), 0, 'ni la pisa por PATCH directo (0 filas)');
+-- Un UPDATE sin where (PATCH sin filtro) no llega a la fila de Marta: lo frena la política de UPDATE, no la de SELECT. Jorge
+-- reescribe lo suyo con el mismo valor y la sentencia anda; si la política dejara pasar filas ajenas, fallaría (42501) o pisaría.
+select is(pg_temp.error_de($q$update public.preferencia_reportes_coordinador set columnas = '["monto"]'$q$), 'ok',
+          'un UPDATE sin where de Jorge anda: solo toca su fila');
+select pg_temp.como_servidor();
+select is((select columnas from public.preferencia_reportes_coordinador where usuario_id = pg_temp.u('c1')), '["casas"]'::jsonb,
+          'y la fila de Marta queda igual después del UPDATE sin where de Jorge');
+select pg_temp.actuar_como(pg_temp.u('c2'));
 select is(pg_temp.error_de(format($q$insert into public.preferencia_reportes_coordinador (usuario_id, columnas) values (%L, '["horas"]')$q$, pg_temp.u('c1'))),
           '42501', 'ni inserta una a nombre de Marta (RLS)');
 select is(pg_temp.error_de(format($q$insert into public.preferencia_reportes_coordinador (usuario_id, columnas) values (%L, '["horas"]') on conflict (usuario_id) do update set columnas = excluded.columnas$q$, pg_temp.u('c1'))),
@@ -280,7 +288,9 @@ select is(pg_temp.error_de($q$update public.preferencia_reportes_coordinador set
 select is(pg_temp.error_de($q$update public.preferencia_reportes_coordinador set graficos = '[{"cifra":"horas"}]'$q$), '23514', 'PATCH directo con un gráfico a medias: 23514');
 select is(pg_temp.error_de($q$update public.preferencia_reportes_coordinador set columnas = '["monto","horas"]'$q$), 'ok', 'PATCH directo válido: anda (RLS de dueño)');
 select is((select columnas from public.preferencias_de_reporte()), '["monto","horas"]'::jsonb, 'y la RPC lo lee');
-select is((select created_by from public.preferencia_reportes_coordinador), pg_temp.u('c1'), 'created_by lo fija el servidor con la sesión');
+select is(pg_temp.error_de(format($q$update public.preferencia_reportes_coordinador set usuario_id = %L$q$, pg_temp.u('c2'))), '42501',
+          'Marta no pasa su fila a nombre de Jorge (WITH CHECK de la política de UPDATE: 42501)');
+select is((select created_by from public.preferencia_reportes_coordinador), pg_temp.u('c1'), 'created_by sale de la sesión por el default (un INSERT directo con otro created_by pasa, como en todo el esquema; solo el dueño ve la fila)');
 
 select * from finish();
 rollback;
