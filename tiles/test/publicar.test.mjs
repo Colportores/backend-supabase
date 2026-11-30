@@ -62,14 +62,16 @@ function bucketFalso({ previo = {}, fechas = {} } = {}) {
   return storage;
 }
 
-/** Un recorte de mentira: escribe un archivo cuyo contenido y tamaño dependen del zoom y del contenido de `semilla`. */
+/** Un recorte de mentira: escribe un archivo cuyo contenido y tamaño dependen del zoom, del área y de `semilla`. */
 function recorteFalso({ bytesPorZoom = { 15: 10_000, 14: 4_000 }, semilla = 'a' } = {}) {
   const llamadas = [];
   return {
     llamadas,
     extraer: async ({ bbox, zoomMax, destino }) => {
       llamadas.push({ bbox, zoomMax });
-      const tamano = Math.round(bytesPorZoom[zoomMax] * ((bbox[2] - bbox[0]) / (MONTEVIDEO.bbox[2] - MONTEVIDEO.bbox[0])));
+      const [o, s, e, n] = MONTEVIDEO.bbox;
+      const fraccion = ((bbox[2] - bbox[0]) * (bbox[3] - bbox[1])) / ((e - o) * (n - s));
+      const tamano = Math.round(bytesPorZoom[zoomMax] * fraccion);
       const contenido = Buffer.alloc(tamano, `${semilla}${zoomMax}${bbox.join()}`);
       await writeFile(destino, contenido);
       return tamano;
@@ -463,25 +465,45 @@ test('un contenido retirado hace 13 días que esta corrida vuelve a hacer vigent
     assert.deepEqual(catalogo.retirados.map((r) => r.archivo).includes(a), false, 'y deja de figurar como retirado');
   }));
 
-test('una ciudad que no entra se parte en dos archivos y el catálogo lo dice', () =>
+test('una ciudad que no entra se parte en dos archivos a zoom 15 (nunca baja a 14) y el catálogo lo dice', () =>
   conTmp(async (tmp) => {
     const storage = bucketFalso();
-    const recorte = recorteFalso({ bytesPorZoom: { 15: 200_000, 14: 90_000 } });
+    // A zoom 14 entraría entera: no se prueba (decisión del 09/11, «Zoom 14»: a 14 no vienen los números de puerta).
+    const recorte = recorteFalso({ bytesPorZoom: { 15: 90_000, 14: 30_000 } });
     const { catalogo } = await publicarCiudades(opciones(storage, recorte, tmp));
     const [p] = catalogo.paquetes;
     assert.equal(p.partes.length, 2);
     assert.match(p.partes[0].archivo, /montevideo\.parte1de2\./);
     assert.match(p.partes[1].archivo, /montevideo\.parte2de2\./);
-    assert.equal(p.zoom_max, 14);
+    assert.equal(p.zoom_max, 15);
+    assert.ok(recorte.llamadas.every((l) => l.zoomMax === 15));
     assert.ok(p.partes.every((x) => x.tamano_bytes <= 50_000));
     assert.equal(p.tamano_bytes, p.partes[0].tamano_bytes + p.partes[1].tamano_bytes);
+    assert.deepEqual(validar(catalogo), []);
+  }));
+
+test('una ciudad que ni partida en dos entra se parte en más archivos, todos a zoom 15', () =>
+  conTmp(async (tmp) => {
+    const storage = bucketFalso();
+    const recorte = recorteFalso({ bytesPorZoom: { 15: 180_000 } });
+    const { catalogo } = await publicarCiudades(opciones(storage, recorte, tmp));
+    const [p] = catalogo.paquetes;
+    assert.equal(p.partes.length, 4);
+    assert.deepEqual(
+      p.partes.map((x) => x.archivo.match(/parte(\d)de4/)?.[1]),
+      ['1', '2', '3', '4'],
+    );
+    assert.equal(p.zoom_max, 15);
+    assert.ok(p.partes.every((x) => x.tamano_bytes <= 50_000));
+    assert.equal(new Set(p.partes.map((x) => x.sha256)).size, 4, 'cada parte es un archivo distinto');
     assert.deepEqual(validar(catalogo), []);
   }));
 
 test('si una ciudad no entra de ninguna manera, no se publica nada (ni siquiera el catálogo)', () =>
   conTmp(async (tmp) => {
     const storage = bucketFalso();
-    const recorte = recorteFalso({ bytesPorZoom: { 15: 9_000_000, 14: 9_000_000 } });
+    // 4 MB contra un tope de 50 kB: ni en 64 partes entra (62,5 kB cada una).
+    const recorte = recorteFalso({ bytesPorZoom: { 15: 4_000_000 } });
     await assert.rejects(publicarCiudades(opciones(storage, recorte, tmp)), /No entra/);
     assert.equal(storage.subidas.length, 0);
   }));

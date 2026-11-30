@@ -27,7 +27,7 @@ import { readFile, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { cacheControlDe, tipoDe } from './bucket.mjs';
 import { DIAS_DE_GRACIA } from './catalogo.mjs';
-import { MAX_BYTES, ZOOM_PISO, ZOOM_TOPE } from './politica.mjs';
+import { MAX_BYTES_POR_NIVEL, ZOOM_TOPE } from './politica.mjs';
 import { sha256DeArchivo } from './recorte.mjs';
 import { ocultar } from './secretos.mjs';
 import { tapar } from './storage.mjs';
@@ -182,18 +182,19 @@ export function clienteZonas({ url, clave, fetchImpl = fetch }) {
   };
 }
 
-/** Recorta la zona con el zoom más alto que entre en `maxBytes` (15, o 14). Una zona no se parte: si no entra, falla. */
+/**
+ * Recorta la zona a zoom 15. Una zona no se parte y el zoom no se baja (decisión de Cristian del 09/11, «Zoom 14»: a zoom
+ * 14 no vienen los números de puerta): si no entra en `maxBytes`, falla.
+ */
 async function recortar({ zona, geometria, extraer, tmp, maxBytes, log }) {
   const region = join(tmp, `zona-${zona.id}.geojson`);
   await writeFile(region, JSON.stringify({ type: 'Feature', properties: {}, geometry: geometria }));
-  for (let zoom = ZOOM_TOPE; zoom >= ZOOM_PISO; zoom--) {
-    const destino = join(tmp, `zona-${zona.id}-z${zoom}.pmtiles`);
-    const bytes = await extraer({ region, zoomMax: zoom, destino });
-    log(`zona ${zona.id}: zoom ${zoom} → ${(bytes / 1e6).toFixed(1)} MB`);
-    if (bytes <= maxBytes) return { destino, bytes, zoomMax: zoom };
-  }
+  const destino = join(tmp, `zona-${zona.id}-z${ZOOM_TOPE}.pmtiles`);
+  const bytes = await extraer({ region, zoomMax: ZOOM_TOPE, destino });
+  log(`zona ${zona.id}: zoom ${ZOOM_TOPE} → ${(bytes / 1e6).toFixed(1)} MB`);
+  if (bytes <= maxBytes) return { destino, bytes, zoomMax: ZOOM_TOPE };
   throw new Error(
-    `la zona ${zona.id} no entra en ${maxBytes} bytes ni con zoom máximo ${ZOOM_PISO}: es demasiado grande para un solo archivo. ` +
+    `la zona ${zona.id} no entra en ${maxBytes} bytes con zoom máximo ${ZOOM_TOPE}: es demasiado grande para un solo archivo. ` +
       'Pedile al coordinador que la achique o la divida en dos zonas; mientras tanto, el colportor usa el mapa de la ciudad.',
   );
 }
@@ -230,7 +231,7 @@ export async function publicarZonas({
   log = () => {},
   solo = [],
   regenerar = false,
-  maxBytes = MAX_BYTES,
+  maxBytes = MAX_BYTES_POR_NIVEL.zona,
   archivoNuevo = nuevoArchivo,
 }) {
   const zonas = await repo.leer();

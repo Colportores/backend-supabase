@@ -40,14 +40,18 @@ function bucketFalso({ previo = {} } = {}) {
   };
 }
 
-function recorteFalso({ bytes = 20_000 } = {}) {
+/**
+ * `bytes`: lo que escribe y devuelve. `dice`: lo que devuelve como tamaño si no es lo escrito (para probar topes de
+ * cientos de MB sin escribir archivos de cientos de MB: el plan y el catálogo usan el número que devuelve el recorte).
+ */
+function recorteFalso({ bytes = 20_000, dice } = {}) {
   const llamadas = [];
   return {
     llamadas,
     extraer: async ({ bbox, zoomMax, destino }) => {
       llamadas.push({ bbox, zoomMax });
       await writeFile(destino, Buffer.alloc(bytes, `${zoomMax}${bbox.join()}`));
-      return bytes;
+      return dice ?? bytes;
     },
   };
 }
@@ -165,16 +169,56 @@ test('sin catálogo previo (alguien lo borró) la corrida no borra el archivo vi
     assert.deepEqual(validar(catalogo), []);
   }));
 
-test('con el tope de 50 MB del plan Free un departamento de verdad no entra: falla en voz alta y no sube nada', () =>
+test('sin límites explícitos, un departamento y todo Uruguay usan el tope de 2 GB: uno de 600 MB va en un solo archivo, a zoom 15', () =>
+  conTmp(async (tmp) => {
+    for (const [nivel, ambito] of [
+      ['departamento', SALTO],
+      ['uruguay', URUGUAY],
+    ]) {
+      const storage = conEstilo();
+      const recorte = recorteFalso({ dice: 600_000_000 });
+      const { catalogo } = await publicarAmplios(opciones(storage, recorte, tmp, { nivel, ambitos: [ambito], limites: undefined }));
+      const p = catalogo.paquetes.find((x) => x.nivel === nivel);
+      assert.equal(p.partes.length, 1, `${nivel}: un archivo`);
+      assert.equal(p.tamano_bytes, 600_000_000);
+      assert.equal(p.zoom_max, 15);
+      assert.equal(recorte.llamadas.length, 1, `${nivel}: se mide una sola vez`);
+      assert.deepEqual(validar(catalogo), [], 'validar usa el tope del nivel');
+    }
+  }));
+
+test('un departamento de más de 2 GB a zoom 15 se parte (nunca baja a 14) y cada parte queda bajo el tope', () =>
   conTmp(async (tmp) => {
     const storage = conEstilo();
-    const recorte = recorteFalso({ bytes: 60_000 });
-    await assert.rejects(
-      publicarAmplios(opciones(storage, recorte, tmp, { nivel: 'departamento', ambitos: [SALTO] })),
-      /No entra en 50000 bytes ni partido en dos .* pasar a Pro \(backend-supabase#68\)/,
-    );
-    assert.equal(storage.subidas.length, 0);
+    let n = 0;
+    // Entero dice 3 GB; cada mitad, 1,5 GB.
+    const extraer = async ({ zoomMax, destino, bbox }) => {
+      n++;
+      await writeFile(destino, Buffer.alloc(1000, `${zoomMax}${bbox.join()}`));
+      return n === 1 ? 3_000_000_000 : 1_500_000_000;
+    };
+    const { catalogo } = await publicarAmplios(opciones(storage, { extraer }, tmp, { nivel: 'departamento', ambitos: [SALTO], limites: undefined }));
+    const [p] = catalogo.paquetes.filter((x) => x.nivel === 'departamento');
+    assert.equal(p.partes.length, 2);
+    assert.equal(p.zoom_max, 15);
+    assert.ok(p.partes.every((x) => x.tamano_bytes === 1_500_000_000));
+    assert.deepEqual(validar(catalogo), []);
   }));
+
+test('una ciudad de 600 MB no pasa con el tope de 2 GB: ciudad y zona siguen en 50 MB', () => {
+  const catalogo = {
+    version: 1,
+    generado_en: AHORA,
+    estilo: { url: 'estilo/colportores.json', version: ESTILO_V },
+    paquetes: [
+      { id: 'ciudad-salto', nivel: 'ciudad', ambito_id: 'c', partes: [{ archivo: 'paquetes/ciudad/salto.aaaaaaaaaaaa.pmtiles', tamano_bytes: 600_000_000, sha256: 'a'.repeat(64) }], tamano_bytes: 600_000_000, version: 'a'.repeat(64) },
+      { id: 'departamento-salto', nivel: 'departamento', ambito_id: 'salto', partes: [{ archivo: 'paquetes/departamento/salto.bbbbbbbbbbbb.pmtiles', tamano_bytes: 600_000_000, sha256: 'b'.repeat(64) }], tamano_bytes: 600_000_000, version: 'b'.repeat(64) },
+    ],
+  };
+  const errores = validar(catalogo).join('\n');
+  assert.match(errores, /paquete ciudad-salto: una parte pesa 600000000 bytes y el tope de ciudad es 50000000/);
+  assert.doesNotMatch(errores, /departamento-salto/, 'el departamento del mismo tamaño entra');
+});
 
 test('lo que puede impedir publicar se mira antes de subir nada', () =>
   conTmp(async (tmp) => {

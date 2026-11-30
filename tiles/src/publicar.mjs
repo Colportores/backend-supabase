@@ -25,7 +25,7 @@ import {
   validar,
   versionDe,
 } from './catalogo.mjs';
-import { planificar } from './politica.mjs';
+import { planificar, topeDe } from './politica.mjs';
 import { sha256DeArchivo } from './recorte.mjs';
 
 export const RUTA_CATALOGO = 'catalogo.json';
@@ -119,12 +119,12 @@ export async function publicarCatalogoDeEstilo({ storage, estiloVersion, ahora =
 }
 
 /**
- * Recorta una ciudad con la política de tamaño y devuelve sus partes ya con SHA-256 y ruta. Los archivos
- * quedan en `tmp`. (Las zonas no pasan por acá: se cortan por su polígono, ver zonas.mjs.)
+ * Recorta una ciudad, un departamento o todo Uruguay con la política de tamaño y devuelve sus partes ya con SHA-256 y
+ * ruta. Los archivos quedan en `tmp`. (Las zonas no pasan por acá: se cortan por su polígono, ver zonas.mjs.)
  *
  * @param {object} p
- * @param {string} p.nivel   'ciudad'
- * @param {string} p.clave   nombre del archivo: el slug de la ciudad
+ * @param {string} p.nivel   'ciudad', 'departamento' o 'uruguay'
+ * @param {string} p.clave   nombre del archivo: el slug de la ciudad, del departamento o 'uruguay'
  * @param {number[]} p.bbox
  * @param {(opts: {bbox:number[], zoomMax:number, destino:string}) => Promise<number>} p.extraer  devuelve bytes
  */
@@ -138,7 +138,8 @@ export async function prepararPaquete({ nivel, clave, bbox, extraer, tmp, log = 
     log(`${nivel} ${clave}: zoom ${zoomMax}, ${cuadro.join(',')} → ${(bytes / 1e6).toFixed(1)} MB`);
     return bytes;
   };
-  const plan = await planificar(bbox, medir, limites);
+  // El tope sale del nivel (50 MB ciudad, 2 GB departamento y Uruguay); `limites.maxBytes` lo pisa (los tests).
+  const plan = await planificar(bbox, medir, { ...limites, maxBytes: limites?.maxBytes ?? topeDe(nivel) });
 
   const partes = [];
   for (const [i, parte] of plan.partes.entries()) {
@@ -369,8 +370,9 @@ export async function publicarCiudades({
  * Uruguay no existe. Mismo orden y mismas garantías que `publicarCiudades`: se mira todo antes de subir, el
  * catálogo va último y los archivos que dejaron de estar en él se borran a los 7 días.
  *
- * `limites` (`planificar`): el tope por archivo. Hoy es el de 50 MB del plan Free para todos los niveles, así que
- * un departamento de verdad no entra y se falla en voz alta; el tope de 2 GB con Pro es de backend-supabase#68.
+ * `limites` (`planificar`): sin `maxBytes`, el tope es el del nivel: 2 GB por archivo para departamento y Uruguay
+ * (decisión de Cristian del 23/10, «Tope Pro», backend-supabase#68). El bucket tiene que aceptarlo: con el plan Pro y
+ * el límite de archivo del proyecto subido (la migración 0210 y `bucket.mjs`).
  */
 export async function publicarAmplios({
   storage,

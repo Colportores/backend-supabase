@@ -3,13 +3,13 @@
 // docs/mapas-tiles.md § «El catálogo».
 
 import { createHash } from 'node:crypto';
-import { MAX_BYTES } from './politica.mjs';
+import { MAX_BYTES_POR_NIVEL } from './politica.mjs';
 
 export const VERSION_CATALOGO = 1;
 
 /**
- * Del más chico al más grande, como `NivelCobertura` de la app. El catálogo y su validación ya aceptan
- * departamento y Uruguay; el publicador todavía no los corta (backend-supabase#68, con el plan Pro).
+ * Del más chico al más grande, como `NivelCobertura` de la app. Departamento y Uruguay se cortan de la lista fija
+ * de OSM (`uruguay.mjs`, backend-supabase#139) con su propio tope de tamaño (`politica.mjs`, backend-supabase#68).
  * `zona` figura por orden, pero **el catálogo no lleva paquetes de zona**: el catálogo es público y el archivo
  * de una zona muestra su rectángulo a quien lo baje (decisión de Cristian del 06/10, «Zona pública»). Cada
  * zona guarda el enlace a su paquete en `public.zona.paquete_mapa` y le llega al colportor por el sync;
@@ -161,8 +161,10 @@ export function podarRetirados(catalogo, { borrados, publicados }) {
 /**
  * Lista de errores del catálogo; vacía si está bien.
  * `exigirAmbito: false` solo para un simulacro sin clave, que no puede leer public.ciudad.
+ * Cada parte se compara con el tope de su nivel (`MAX_BYTES_POR_NIVEL`: 50 MB zona y ciudad, 2 GB departamento y
+ * Uruguay); `maxBytes`, si viene, pisa el tope de todos los niveles (los tests lo usan para no escribir archivos grandes).
  */
-export function validar(catalogo, { maxBytes = MAX_BYTES, exigirAmbito = true } = {}) {
+export function validar(catalogo, { maxBytes, exigirAmbito = true } = {}) {
   const errores = [];
   const falla = (msg) => errores.push(msg);
 
@@ -204,6 +206,8 @@ export function validar(catalogo, { maxBytes = MAX_BYTES, exigirAmbito = true } 
       falla(`${donde}: sin partes`);
       continue;
     }
+    // Un nivel inválido ya falló arriba: sin tope conocido, no se suma otro error por el tamaño.
+    const tope = maxBytes ?? MAX_BYTES_POR_NIVEL[p.nivel];
     let suma = 0;
     for (const parte of p.partes) {
       if (typeof parte.archivo !== 'string' || parte.archivo.startsWith('/') || parte.archivo.includes('..')) {
@@ -211,8 +215,8 @@ export function validar(catalogo, { maxBytes = MAX_BYTES, exigirAmbito = true } 
       }
       if (!Number.isInteger(parte.tamano_bytes) || parte.tamano_bytes <= 0) {
         falla(`${donde}: tamano_bytes inválido`);
-      } else if (parte.tamano_bytes > maxBytes) {
-        falla(`${donde}: una parte pesa ${parte.tamano_bytes} bytes y el tope es ${maxBytes}`);
+      } else if (tope !== undefined && parte.tamano_bytes > tope) {
+        falla(`${donde}: una parte pesa ${parte.tamano_bytes} bytes y el tope de ${p.nivel} es ${tope}`);
       } else {
         suma += parte.tamano_bytes;
       }

@@ -357,28 +357,29 @@ test('si el archivo que una zona nombra ya no está en el bucket, se vuelve a pu
     assert.ok(log.some((m) => m.includes('no está en el bucket')));
   }));
 
-test('prueba con zoom 15 y, si no entra en el tope, con 14; si tampoco, esa zona falla y las demás siguen', () =>
+test('corta siempre a zoom 15 y nunca baja a 14 (decisión del 09/11); la zona que no entra falla y las demás siguen', () =>
   conTmp(async (tmp) => {
     const zonas = [zona('z1'), zona('z2')];
     const recorte = { llamadas: [] };
     // La región que se le pasa al recorte es un archivo por zona (zona-<id>.geojson): de ahí se deduce de cuál es.
+    // A zoom 14, z2 entraría: no se prueba, porque a 14 no vienen los números de puerta.
     const extraerPorArchivo = async ({ region, zoomMax, destino }) => {
       const id = region.includes('zona-z1') ? 'z1' : 'z2';
       recorte.llamadas.push(`${id}:${zoomMax}`);
-      const tamano = { 'z1:15': 60_000, 'z1:14': 20_000, 'z2:15': 90_000, 'z2:14': 80_000 }[`${id}:${zoomMax}`];
+      const tamano = { 'z1:15': 40_000, 'z1:14': 20_000, 'z2:15': 60_000, 'z2:14': 20_000 }[`${id}:${zoomMax}`];
       await writeFile(destino, Buffer.alloc(tamano, id));
       return tamano;
     };
     const { promesa, repo } = correr({ zonas, tmp, recorte: { extraer: extraerPorArchivo }, maxBytes: 50_000 });
     const resultado = await promesa;
-    assert.deepEqual(recorte.llamadas, ['z1:15', 'z1:14', 'z2:15', 'z2:14']);
+    assert.deepEqual(recorte.llamadas, ['z1:15', 'z2:15']);
     assert.deepEqual(resultado.publicadas, ['z1']);
-    assert.equal(zonas[0].paquete_mapa.zoom_max, 14);
+    assert.equal(zonas[0].paquete_mapa.zoom_max, 15);
     assert.equal(resultado.fallas.length, 1);
     assert.equal(resultado.fallas[0].id, 'z2');
     assert.match(
       resultado.fallas[0].error,
-      /la zona z2 no entra en 50000 bytes ni con zoom máximo 14: es demasiado grande para un solo archivo\. Pedile al coordinador que la achique o la divida en dos zonas; mientras tanto, el colportor usa el mapa de la ciudad/,
+      /la zona z2 no entra en 50000 bytes con zoom máximo 15: es demasiado grande para un solo archivo\. Pedile al coordinador que la achique o la divida en dos zonas; mientras tanto, el colportor usa el mapa de la ciudad/,
     );
     assert.equal(zonas[1].paquete_mapa, null, 'la zona que falló no queda con un enlace roto');
     assert.equal(repo.guardados.length, 1);
