@@ -193,8 +193,14 @@ jobs:
 
       # Lo que el deploy a producción nunca puede hacer (reset, seeds, ops, otro proyecto, acciones sin fijar) y las
       # pruebas del plan de migraciones y del freno de destructivas (docs/releases.md). Python del runner, sin Docker.
+      # Con age de verdad: el respaldo cifrado de producción (backend-supabase#329) se prueba de punta a punta, sin red.
       - name: Controles del deploy de producción
-        run: bash scripts/check-deploy.sh
+        env:
+          RESPALDO_EXIGIR_AGE: "1"
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq age
+          bash scripts/check-deploy.sh
 
       # La imagen de la DB sale de la caché que dejó el job `imagenes`; si falta, se baja por digest de
       # ghcr.io y, si ghcr.io no contesta (`toomanyrequests`: límite global por IP, aun con login, en
