@@ -143,7 +143,8 @@ anteriores ya quedaron aplicadas. **Con el plan Free (el de hoy) Supabase no gua
   proyecto: `public`, `ruteo`, `auditoria`, `sync`, `push`) y **datos** (`--data-only --use-copy`: las tablas del
   proyecto más las filas de `auth` —las personas con cuenta—, de `storage` y de `vault`). Al lado, la lista de
   migraciones que el destino tenía antes (`historial-migraciones.json`: el volcado no trae `supabase_migrations`) y un
-  `manifiesto.txt` con release, commit, fecha, tamaños y huellas SHA-256.
+  `manifiesto.txt` con release, commit que se despliega, **hasta qué migración llegaba la base** (`migraciones_hasta`),
+  fecha, tamaños y huellas SHA-256.
 - **Cifrado antes de salir del runner:** cada volcado pasa por una tubería `supabase db dump → age → archivo.age`. En
   claro no toca el disco, ni los logs, ni el resumen, ni los artefactos (el workflow no usa artefactos ni caché para
   esto: `scripts/check-deploy.sh` lo verifica). Se cifra con la clave **pública** de [age](https://age-encryption.org):
@@ -208,13 +209,22 @@ avisar: el script se niega a escribir en `tiybkoltyxqzjoxmkqtt` salvo `RESTAURAR
    el bucket, con cualquier cliente S3 apuntado a `https://<RESPALDO_R2_CUENTA>.r2.cloudflarestorage.com`, o desde el
    panel de Cloudflare. Tiene que estar el `manifiesto.txt`.
 2. **Una base nueva y vacía**: un proyecto Supabase nuevo, o la local (`docker compose -f compose.dev.yml up -d db`).
-3. **Aplicar las migraciones** a esa base (el esquema y los permisos salen de ahí, idénticos a los de producción):
-   `supabase db push --db-url "<url>"`, o `bash scripts/db-migrate.sh` con `DB_URL` para la local.
+3. **Aplicar las migraciones HASTA la que tenía la base cuando se tomó el respaldo, ni una más.** El respaldo se toma
+   *antes* de aplicar las migraciones del release: sus datos tienen el esquema de las migraciones anteriores. Si se
+   aplican también las del release, una que saque o renombre una columna hace fallar la carga (`column "…" does not
+   exist`). La versión está en el `manifiesto.txt` (`migraciones_hasta=`; `commit_que_se_despliega=` es el del release
+   nuevo, **no** el de la base). Con el repo en cualquier commit que tenga esas migraciones (el de `develop` sirve):
+   ```bash
+   bash scripts/respaldo-migraciones-hasta.sh <migraciones_hasta> /tmp/restaurar
+   (cd /tmp/restaurar && supabase db push --db-url "<url-de-la-base>" --yes)
+   ```
+   El script copia a `/tmp/restaurar` solo las migraciones con versión menor o igual. El paso 4 verifica que la base
+   tenga justo esas (`supabase_migrations.schema_migrations`) y se niega si tiene de más o de menos.
 4. **Cargar los datos**:
    ```bash
    bash scripts/respaldo-restaurar.sh <carpeta-del-respaldo> respaldos-produccion.key "<url-de-la-base>"
    ```
-   Verifica las huellas del manifiesto, descifra a una carpeta temporal privada, vacía las tablas que trae el volcado
+   Verifica las huellas del manifiesto y las migraciones de la base, descifra a una carpeta temporal privada, vacía las tablas que trae el volcado
    (las filas que sembraron las migraciones vienen también en el respaldo) y carga los datos en una sola transacción
    con los triggers apagados. Si algo falla, no queda nada a medias; se puede repetir.
 5. **Lo que falta**: § «Qué NO incluye el respaldo». Y, si la restauración es en un proyecto nuevo, apuntar las apps
@@ -229,7 +239,7 @@ de permisos (`supabase/tests/0001_*`) y revocá lo que sobre.
 **Prueba de restauración (30/11, base local, #329).** Con el volcado hecho por los mismos tres `supabase db dump`
 (secuencia `--dry-run` del CLI 2.116 ejecutada con `pg_dump` 17 contra la base local con las 171 migraciones y datos del
 seed): la tubería cifró los tres archivos, el script los descifró con la clave privada y los cargó en una base nueva
-con las migraciones aplicadas. Resultado: **mismos conteos en las 71 tablas, mismo contenido (huella idéntica del
+con las migraciones aplicadas (hasta la misma versión). Resultado: **mismos conteos en las 71 tablas, mismo contenido (huella idéntica del
 volcado `--inserts` de los cinco esquemas) y esquema y permisos idénticos**. La restauración se repitió sobre la misma
 base (idempotente). El modo `--completo`, en una base sin migraciones, dejó datos idénticos y el esquema equivalente
 salvo los `EXECUTE` de `anon` descriptos arriba. Lo que **no** se pudo probar sin las credenciales de Cristian es

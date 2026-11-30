@@ -65,6 +65,7 @@ FIN
 cat > "$T/bin/psql" <<'FIN'
 #!/usr/bin/env bash
 # Simulacro de psql para la restauración: deja los argumentos y el contenido de cada --file.
+if [[ "$*" == *"max(version)"* ]]; then echo "${MAX_VERSION:-}"; exit 0; fi
 echo "$*" > "$LOG/psql-args.log"
 n=0
 while [ $# -gt 0 ]; do
@@ -143,7 +144,10 @@ espera_no "cuenta que no es un Account ID" correr validar RESPALDO_R2_CUENTA=mi-
 
 # --- hacer: camino feliz ----------------------------------------------------------------------------------------
 limpiar; rm -f "$T/github-output.txt"
-espera "respaldo completo" correr hacer
+printf 'aviso del CLI antes del JSON\n{"migrations":[{"local":"20261130110000","remote":"20261130110000"},{"local":"20261130120000","remote":""}]}\n' > "$T/historial-feliz.json"
+espera "respaldo completo" correr hacer HISTORIAL_JSON="$T/historial-feliz.json"
+espera "el manifiesto dice hasta qué migración llegaba la base (la aplicada, no la pendiente)" bash -c \
+  "grep -q '^migraciones_hasta=20261130110000\$' '$T'/bucket/produccion/v0.2.0/*/manifiesto.txt && grep -q '^migraciones_aplicadas=1\$' '$T'/bucket/produccion/v0.2.0/*/manifiesto.txt && grep -q '^commit_que_se_despliega=' '$T'/bucket/produccion/v0.2.0/*/manifiesto.txt"
 espera "avisa hecho=true" grep -qx 'hecho=true' "$T/github-output.txt"
 prefijo="$(sed -n 's/^prefijo=//p' "$T/github-output.txt")"
 espera "el prefijo lleva el tag" bash -c "[[ '$prefijo' == produccion/v0.2.0/* ]]"
@@ -172,7 +176,19 @@ if [ "$AGE_REAL" = 1 ]; then
   mkdir -p "$T/bajado"
   cp "$T/bucket/$prefijo"/* "$T/bajado/"
   URL_LOCAL="postgresql://postgres:x@localhost:5432/postgres"
-  espera "restaurar (solo datos, por defecto): verifica huellas, descifra y aplica" \
+  # La base destino tiene que tener las migraciones hasta la del manifiesto, ni más ni menos (el respaldo se toma ANTES
+  # de las del release: con las del release aplicadas, un DROP COLUMN rompe el COPY).
+  MAX_VERSION=20261130120000 espera_no "restaurar con migraciones de MÁS (las del release) se niega" \
+    "$RAIZ/scripts/respaldo-restaurar.sh" "$T/bajado" "$T/clave-privada.txt" "$URL_LOCAL"
+  espera "...y explica con qué versión armar la base" bash -c \
+    "MAX_VERSION=20261130120000 '$RAIZ/scripts/respaldo-restaurar.sh' '$T/bajado' '$T/clave-privada.txt' '$URL_LOCAL' 2>&1 | grep -q 'hasta 20261130110000'"
+  espera "...sin haber cargado nada" bash -c "[ ! -e '$T/log/psql-file-1.sql' ]"
+  MAX_VERSION=20261130100000 espera_no "restaurar con migraciones de MENOS se niega" \
+    "$RAIZ/scripts/respaldo-restaurar.sh" "$T/bajado" "$T/clave-privada.txt" "$URL_LOCAL"
+  MAX_VERSION= espera_no "restaurar en una base sin migraciones se niega" \
+    "$RAIZ/scripts/respaldo-restaurar.sh" "$T/bajado" "$T/clave-privada.txt" "$URL_LOCAL"
+  export MAX_VERSION=20261130110000
+  espera "restaurar (solo datos, por defecto): verifica huellas, migraciones, descifra y aplica" \
     "$RAIZ/scripts/respaldo-restaurar.sh" "$T/bajado" "$T/clave-privada.txt" "$URL_LOCAL"
   espera "restaurar solo datos: una transacción, ON_ERROR_STOP, réplica, TRUNCATE de lo que trae el volcado y sus datos" bash -c \
     "grep -q -- '--single-transaction' '$T/log/psql-args.log' && grep -q 'ON_ERROR_STOP=1' '$T/log/psql-args.log' && head -n 2 '$T/log/psql-file-1.sql' | grep -q 'session_replication_role = replica' && grep -q 'TRUNCATE \"public\".\"persona\" CASCADE' '$T/log/psql-file-1.sql' && grep -q DATO-PERSONAL-DE-PRUEBA '$T/log/psql-file-1.sql' && ! grep -q 'CREATE TABLE' '$T/log/psql-file-1.sql'"
@@ -190,6 +206,15 @@ if [ "$AGE_REAL" = 1 ]; then
   espera_no "restaurar sin manifiesto se niega (subida cortada)" \
     "$RAIZ/scripts/respaldo-restaurar.sh" "$T/bajado" "$T/clave-privada.txt" "postgresql://postgres:x@localhost:5432/postgres"
 fi
+
+# --- respaldo-migraciones-hasta.sh ---------------------------------------------------------------------------------
+HASTA_SH="$RAIZ/scripts/respaldo-migraciones-hasta.sh"
+ultima_local="$(ls "$RAIZ/supabase/migrations" | grep -E '^[0-9]{14}_' | tail -n 2 | head -n 1 | cut -c1-14)"
+espera "migraciones-hasta copia las anteriores o iguales y deja fuera las posteriores" bash -c \
+  "d=\$(mktemp -d)/x && '$HASTA_SH' '$ultima_local' \"\$d\" >/dev/null && [ -f \"\$d/supabase/config.toml\" ] && n=\$(ls \"\$d/supabase/migrations\" | wc -l) && t=\$(ls '$RAIZ/supabase/migrations' | grep -c -E '^[0-9]{14}_') && [ \"\$n\" -gt 0 ] && [ \"\$n\" -lt \"\$t\" ] && ls \"\$d/supabase/migrations\" | tail -n 1 | grep -q '^${ultima_local}_'"
+espera_no "migraciones-hasta rechaza una versión que no es de 14 dígitos" "$HASTA_SH" 2026 "$T/destino-mal"
+espera_no "migraciones-hasta no pisa una carpeta con migraciones" bash -c \
+  "d=\$(mktemp -d); mkdir -p \$d/supabase/migrations; '$HASTA_SH' '$ultima_local' \$d"
 
 # --- hacer: simulacro, historial ---------------------------------------------------------------------------------
 limpiar; rm -f "$T/github-output.txt"

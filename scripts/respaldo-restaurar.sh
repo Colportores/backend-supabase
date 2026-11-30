@@ -44,6 +44,25 @@ while read -r _ archivo sha; do
   [ "$real" = "$esperado" ] || { echo "La huella de ${archivo} no coincide con el manifiesto: archivo dañado." >&2; exit 1; }
 done < <(grep -E '^archivo ' "$carpeta/manifiesto.txt" | sed -E 's/ +bytes=[0-9]+( en_claro=[0-9]+)?//')
 
+# Solo datos: el esquema de la base tiene que ser EXACTAMENTE el del respaldo. Se toma ANTES de aplicar las migraciones
+# del release, así que sus datos tienen el esquema de las migraciones hasta `migraciones_hasta` del manifiesto (no el del
+# commit del release): aplicar de más (un DROP COLUMN, un rename) hace fallar el COPY. scripts/respaldo-migraciones-hasta.sh
+# arma esa carpeta.
+if [ "$modo" = datos ]; then
+  hasta="$(sed -n 's/^migraciones_hasta=//p' "$carpeta/manifiesto.txt" | head -n 1)"
+  if [ -z "$hasta" ] || [ "$hasta" = "desconocida" ]; then
+    echo "Aviso: el manifiesto no dice hasta qué migración llegaba la base: no puedo comprobar que las de la base destino coincidan." >&2
+  else
+    actual="$(psql "$url" -X -At -c "select coalesce(max(version), 'ninguna') from supabase_migrations.schema_migrations" 2>/dev/null || true)"
+    actual="${actual:-ninguna}"
+    if [ "$actual" != "$hasta" ]; then
+      echo "La base destino tiene migraciones hasta ${actual} y el respaldo se tomó con migraciones hasta ${hasta}. Tienen que ser las mismas:" >&2
+      echo "armá una base con las migraciones hasta ${hasta} (bash scripts/respaldo-migraciones-hasta.sh ${hasta} <carpeta>; docs/releases.md § «Restaurar un respaldo») y volvé a correr esto." >&2
+      exit 1
+    fi
+  fi
+fi
+
 tmp="$(umask 077 && mktemp -d)"
 trap 'rm -rf "$tmp"' EXIT
 descifrar() { age -d -i "$clave" -o "$tmp/$1.sql" "$carpeta/$1.sql.age"; }

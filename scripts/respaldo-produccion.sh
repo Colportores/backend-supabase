@@ -109,12 +109,28 @@ hacer() {
     archivos+=(historial-migraciones.json)
   fi
 
+  # Hasta qué migración llegaba la base cuando se volcó: el esquema de estos datos es el de las migraciones hasta esa
+  # versión (el respaldo se toma ANTES de aplicar las del release), no el del commit que se despliega.
+  local hasta=desconocida cantidad=desconocida
+  if [ -n "${HISTORIAL_JSON:-}" ] && [ -s "$HISTORIAL_JSON" ]; then
+    read -r hasta cantidad < <(python3 -I - "$HISTORIAL_JSON" <<'PY'
+import json, sys
+t = open(sys.argv[1], encoding="utf-8").read()
+d = json.loads(t[t.find("{"):])
+v = sorted(str(r["remote"]) for r in d.get("migrations", []) if r.get("remote"))
+print(v[-1] if v else "ninguna", len(v))
+PY
+    ) || { hasta=desconocida; cantidad=desconocida; }
+  fi
+
   # Manifiesto (sin datos de personas): qué es, de qué release, tamaños y huellas de lo que se subió.
   {
     echo "respaldo de produccion"
     echo "proyecto=${PROYECTO}"
     echo "release=${TAG}"
-    echo "commit=${SHA}"
+    echo "commit_que_se_despliega=${SHA}"
+    echo "migraciones_hasta=${hasta}"
+    echo "migraciones_aplicadas=${cantidad}"
     echo "fecha_utc=${ts}"
     echo "simulacro=${simulacro_txt}"
     echo "cli=$(supabase --version 2>/dev/null | tail -n 1)"
