@@ -16,6 +16,7 @@ import {
   tendenciaDe,
   ultimoDatoAntesDe,
 } from "./calculo.ts";
+import { ROTULO_DE_COLUMNA } from "./columnas.ts";
 import type { CiudadDelReporte, DatosDelReporte } from "./datos.ts";
 import { diaYMes, type Fecha } from "./fechas.ts";
 
@@ -121,6 +122,11 @@ export interface ReporteArmado {
   subtitulo: string;
   /** El período que se mira y contra cuál se compara: «S7 contra S6». Vacío si todavía no hay un período completo. */
   periodo: string;
+  /**
+   * Los rótulos de las columnas pedidas con `columnas` que el informe todavía no arma (decisión del 30/11, backend-supabase#325):
+   * el PDF lo dice al pie de la tabla. Ausente si no falta ninguna.
+   */
+  columnasSinArmar?: string[];
   /** Con un colportor elegido: la ciudad y el departamento en el filtro «Ver». */
   vistaElegida: string | null;
   tarjetas: TarjetaArmada[];
@@ -333,5 +339,47 @@ function armarTarjeta(
     nota,
     campania,
     barras,
+  };
+}
+
+/**
+ * El reporte con solo las columnas que el panel tiene en pantalla, en su orden (backend-supabase#325, HU-REP-005: «el PDF sale
+ * con las columnas que se ven»). El informe arma hoy horas, presentaciones, ventas y monto; una columna conocida que todavía no
+ * arma (visitas, casas, porcentajes…) se salta sin error. Si no queda ninguna, o no se pidió ninguna, salen todas: nunca una
+ * tabla vacía. Las tarjetas no cambian.
+ */
+export function soloLasColumnas(reporte: ReporteArmado, columnas: readonly string[] | null): ReporteArmado {
+  if (!columnas || columnas.length === 0) return reporte;
+  const disponibles = new Map(reporte.tabla.columnas.map((c) => [c.clave as string, c]));
+  const elegidas = columnas.flatMap((clave) => {
+    const columna = disponibles.get(clave);
+    return columna ? [columna] : [];
+  });
+  // Lo que se pidió y el informe todavía no arma: el PDF lo nombra, no lo calla.
+  const sinArmar = columnas
+    .filter((c) => !disponibles.has(c))
+    .map((c) => ROTULO_DE_COLUMNA[c as keyof typeof ROTULO_DE_COLUMNA] ?? c);
+  const aviso = sinArmar.length > 0 ? { columnasSinArmar: sinArmar } : {};
+  if (elegidas.length === 0) return { ...reporte, ...aviso };
+  const claves = elegidas.map((c) => c.clave);
+  // La descripción (para quien lee el documento sin mirar la pantalla) nombra solo las cifras que quedan, en su orden.
+  const todas = capitalizar(listarNombres(CIFRAS));
+  const quedan = capitalizar(listarNombres(claves.flatMap((clave) => CIFRAS.filter((c) => c.clave === clave))));
+  const descripcion = reporte.tabla.descripcion.startsWith(todas)
+    ? quedan + reporte.tabla.descripcion.slice(todas.length)
+    : reporte.tabla.descripcion;
+  return {
+    ...reporte,
+    ...aviso,
+    tabla: {
+      ...reporte.tabla,
+      descripcion,
+      columnas: elegidas,
+      filas: reporte.tabla.filas.map((fila) =>
+        fila.tipo === "fila"
+          ? { ...fila, celdas: claves.map((clave) => fila.celdas.find((c) => c.clave === clave)!) }
+          : fila
+      ),
+    },
   };
 }

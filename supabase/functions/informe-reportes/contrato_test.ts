@@ -1,5 +1,7 @@
 import { assert, assertEquals } from "@std/assert";
 
+import { COLUMNAS_CONOCIDAS } from "./columnas.ts";
+
 /**
  * La función lee cinco RPC por nombre de columna. Estas pruebas la atan a las migraciones: si alguien renombra o
  * borra una columna de esas RPC (o les cambia los argumentos), esto falla acá y no recién en producción, cuando la
@@ -127,4 +129,18 @@ Deno.test("contrato · el análisis de las migraciones encuentra la última defi
   const { archivo, columnas } = await definicionDe("ciudades_de_campania");
   assert(columnas.includes("departamento"));
   assert(archivo >= "20261023150000_0066", archivo);
+});
+
+Deno.test("contrato · las columnas conocidas de la función son las que valida la migración de las preferencias de Reportes", async () => {
+  // backend-supabase#325: error_de_preferencia_de_reporte() (0212) y columnas.ts tienen que decir lo mismo.
+  let lista: string[] | null = null;
+  for (const { texto } of await migraciones()) {
+    const codigo = texto.replace(/--.*$/gm, "");
+    const m =
+      /function\s+public\.error_de_preferencia_de_reporte[\s\S]*?c_columnas\s+constant\s+text\[\]\s*:=\s*array\[([^\]]*)\]/i
+        .exec(codigo);
+    if (m) lista = [...m[1].matchAll(/'([^']+)'/g)].map((x) => x[1]);
+  }
+  assert(lista, "ninguna migración define public.error_de_preferencia_de_reporte");
+  assertEquals(lista, [...COLUMNAS_CONOCIDAS]);
 });
