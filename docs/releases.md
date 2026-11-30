@@ -9,9 +9,8 @@ La demo / staging (`ohdsavwpasfpapbyutrv`) **nunca** es destino de `release.yml`
 **nunca** toca producción: los dos workflows lo verifican antes de llamar al CLI. `deploy.yml` corre solo con cada
 push a `develop` (si `DEPLOY_DEVELOP` vale `true`); staging es **solo a mano** (decisión del 30/11).
 
-**La integración GitHub de Supabase** (check «Supabase Preview») está conectada al proyecto de la demo. Antes del primer
-develop → production, revisá en el panel de ese proyecto (Project Settings → Integrations → GitHub) que no despliegue
-a su «production branch»: sería un segundo camino de deploy, a la demo y sin ninguno de estos frenos.
+El check «Supabase Preview» de los PR es la integración GitHub de Supabase del proyecto de staging, que sigue la rama
+`staging` (Cristian, 30/11): no despliega nada desde `production`.
 
 ## Cómo se versiona
 
@@ -50,15 +49,17 @@ Por eso el asunto se escribe para quien lee el release: qué cambia para el usua
 
 ## Cortar un release, paso a paso
 
-1. **develop → production.** PR de `develop` a `production`, con CI verde y la aprobación del ruleset. Mergealo con
-   **merge commit** (el ruleset de `production` admite `merge` y `squash`): así release-please ve cada commit de develop
-   y el CHANGELOG lista cada funcionalidad. Con squash el release entero queda en **una** línea (el título de ese PR,
-   que entonces tiene que ser `feat: …` para que suba la versión).
+1. **develop → production.** PR de `develop` a `production`, con CI verde y la aprobación del ruleset. Se mergea
+   **solo con merge commit** (decisión de Cristian del 30/11; el ruleset de `production` queda solo con `merge`): así
+   release-please ve cada commit de develop y el CHANGELOG lista cada funcionalidad.
 2. **CI corre sobre el push a `production`** y, al terminar en verde, `release.yml` corre release-please: abre (o
    actualiza) el **Release PR** `chore(production): release X.Y.Z` con el CHANGELOG y `version.txt`. Revisá ahí la
    versión y las notas; si algo no corresponde, se corrige el título del commit en un PR nuevo, no el CHANGELOG.
-3. **Antes de mergear el Release PR, si el release trae migraciones:** hacé el respaldo (§ «Respaldo») y mirá si
-   alguna es destructiva (§ «Migraciones destructivas»).
+   El Release PR lo abre el `GITHUB_TOKEN` (bot `github-actions`), así que **no corre CI** sobre él: no traba nada,
+   porque el ruleset de `production` no exige checks, y CI corre igual sobre el push del merge antes de crear el
+   release. Sí pide **1 aprobación** (ruleset de `production`): la da Cristian, que no es el autor.
+3. **Antes de mergear el Release PR, si el release trae migraciones:** mirá si alguna borra datos (§ «Migraciones
+   que borran datos») y que el respaldo esté en marcha (§ «Respaldo»).
 4. **Mergeá el Release PR.** CI corre otra vez sobre ese commit; al terminar en verde, release-please crea el tag
    `vX.Y.Z` y el GitHub Release, y en el mismo run arranca el job **deploy**, que espera tu aprobación (environment
    `production`, revisor requerido).
@@ -69,15 +70,16 @@ Por eso el asunto se escribe para quien lee el release: qué cambia para el usua
    3. muestra el historial del destino y el plan (`supabase db push --dry-run`); frena si el destino tiene migraciones
       que el commit no tiene, si una pendiente quedó con timestamp anterior a la última aplicada (en producción no se
       usa `--include-all`) o si el dry-run no coincide con el historial (`scripts/deploy-plan-migraciones.py`);
-   4. frena si hay migraciones destructivas sin aprobar (`scripts/deploy-revisar-migraciones.py`; el reporte queda
-      en el resumen del run);
+   4. frena si hay migraciones que borran datos sin aprobar (`scripts/deploy-revisar-migraciones.py`; el reporte,
+      con lo que frena y lo que solo se lista, queda en el resumen del run);
    5. si hay migraciones pendientes, `supabase db push --linked --yes --skip-vault` y comprueba que no quede nada
       pendiente. **Un release sin migraciones nuevas no toca la base**;
    6. publica las Edge Functions (`supabase functions deploy --use-api`, sin `--prune`) y avisa, por nombre, qué
       secretos de función faltan.
 6. El job **etiquetar** suma al GitHub Release una sección «Despliegue en producción» con el **rango de migraciones
    aplicadas** (p. ej. `0207 → 0209 (20261124130000 … 20261126100000), 3 migraciones`, o `ninguna`), la fecha y el
-   link a la corrida.
+   link a la corrida. Si el deploy falla o se cancela, igual anota «INCOMPLETO» con el rango del plan y si las
+   migraciones llegaron a quedar aplicadas: el redeploy a mano solo ve lo que falta.
 7. **Backport**: nada que hacer si todo vino de develop. Un hotfix sí (§ «Hotfix»).
 
 Si el deploy se frenó o falló, el release ya existe: arreglá lo que haga falta y redesplegá a mano (abajo).
@@ -91,32 +93,44 @@ Actions → **Release** → *Run workflow* sobre `production` (desde otra rama e
 |---|---|
 | `tag` | `vX.Y.Z` ya publicado. Tiene que estar en la historia de `production` y tener un CI verde de push. |
 | `dry_run` (por defecto **sí**) | Simulacro: link, plan, revisión de destructivas y secretos; no aplica ni publica. Correlo siempre primero. |
-| `aprobar_destructivas` | Aprueba todas las destructivas de este deploy (queda escrito en el resumen). Solo después del respaldo. |
+| `aprobar_destructivas` | Aprueba todas las migraciones que borran datos en este deploy (queda escrito en el resumen). Solo con el respaldo. |
 | `solo_funciones` | No toca la base: publica las funciones del tag. Sirve para volver las funciones a un tag anterior. |
 
 ### El primer deploy
 
-La base de producción está vacía: el primer release aplica **todas** las migraciones (171 al 30/11), y unas 70 tienen
-`DROP FUNCTION/POLICY/TRIGGER/COLUMN` (sobre una base vacía no se pierde nada, pero el freno no lo sabe). Entonces:
+La base de producción está vacía: el primer release aplica **todas** las migraciones (171 al 30/11), y 16 frenan
+(`DROP COLUMN`, un `DROP TABLE` y `DELETE`; sobre una base vacía no se pierde nada, pero el freno no lo sabe). Entonces:
 
-1. El deploy automático del primer release se va a frenar en «Migraciones destructivas». Es lo esperado.
+1. El deploy automático del primer release se va a frenar en «Migraciones que borran datos». Es lo esperado.
 2. Disparo manual con `tag=v0.1.0`, `dry_run` = sí: revisá el plan (las 171, en orden) y el resumen.
 3. Disparo manual con `tag=v0.1.0`, `dry_run` = no, `aprobar_destructivas` = sí.
 4. Después: cargar los secretos de las funciones y el Vault (abajo), la configuración de Auth (no viaja con
    `db push`: `site_url`, redirecciones, contraseña mínima 8, ver README) y, si corresponde, los mapas (`tiles.yml`).
    **Nunca** el seed ni `scripts/db-seed-demo.sh` ni `supabase/ops/`: producción arranca sin datos de prueba.
 
-## Migraciones destructivas
+## Migraciones que borran datos
 
-Destructiva = una sentencia que corre al migrar y lleva `DROP` (incluido `ALTER … DROP`), `DELETE FROM` o `TRUNCATE`.
-El script ignora comentarios y literales, pero revisa los bloques `do $$ … $$` con sus literales (`execute 'drop …'`) y
-los cuerpos de funciones (una migración puede crear una función y llamarla). Ante la duda frena: un falso positivo
-cuesta una línea; un falso negativo, datos.
+Decisión de Cristian (30/11): **frena solo lo que borra datos**.
+
+| Frena (pide aprobación) | Solo se lista en el reporte |
+|---|---|
+| `DROP TABLE / SCHEMA / TYPE / DOMAIN / SEQUENCE / EXTENSION / MATERIALIZED VIEW / OWNED …` | `DROP FUNCTION / PROCEDURE / TRIGGER / POLICY / INDEX / VIEW` |
+| `ALTER TABLE … DROP [COLUMN] [IF EXISTS] col` (COLUMN es opcional) | `ALTER … DROP CONSTRAINT / DEFAULT / NOT NULL / EXPRESSION / IDENTITY` |
+| **cualquier DROP con `CASCADE`** (un `drop function … cascade` se lleva la columna generada que la usa) | `UPDATE … SET` sin `WHERE` y `ALTER … TYPE … USING` (pisan valores de todas las filas; decisión del 30/11 en la revisión de #322) |
+| `DELETE FROM`, el `THEN DELETE` de un `MERGE`, `TRUNCATE` | |
+| un DROP de algo que no reconoce (ante la duda) | |
+
+Cómo busca `scripts/deploy-revisar-migraciones.py`: normaliza el SQL (comentarios `--` y `/* */` como espacios,
+literales e identificadores entre comillas respetados, sin importar saltos de línea ni mayúsculas), así que
+`DROP -- c⏎ TABLE t` o `alter table t drop "monto"` frenan, y `comment on … is 'drop table'` o `select 1 as "drop"` no.
+Revisa además, como SQL, los bloques `do $$ … $$`, los cuerpos de funciones (una migración puede crear una función y
+llamarla) y los literales que se ejecutan (`execute`, `cron.schedule`, `dblink_exec`). Un falso positivo cuesta una
+línea; un falso negativo, datos.
 
 Para aprobar una, en el PR que la trae (revisable, queda en la historia), una línea de comentario con el motivo:
 
 ```sql
--- deploy: destructiva aprobada: drop + create de la función para cambiar su firma; no toca filas
+-- deploy: destructiva aprobada: la columna se copió a la tabla nueva en esta misma migración
 ```
 
 La marca aprueba solo ese archivo. Sin motivo no vale. Para un deploy puntual (como el primero), el input
@@ -125,9 +139,10 @@ La marca aprueba solo ese archivo. Sin motivo no vale. Para un deploy puntual (c
 ## Respaldo
 
 `db push` es forward-only y no hay rollback automático: cada migración corre en su transacción y, si una falla, las
-anteriores ya quedaron aplicadas. Antes de mergear un Release PR que trae migraciones (y siempre que haya
-destructivas), un respaldo **desde una máquina de confianza, nunca en Actions** (un volcado con datos de personas no va
-a los artefactos de GitHub):
+anteriores ya quedaron aplicadas. Decisión de Cristian (30/11): **el deploy hace solo un volcado cifrado a R2 antes de
+migrar** (#329, PR #336). **Hasta que #336 esté mergeado no se corre el primer release con migraciones.** Un volcado
+a mano, desde una máquina de confianza (nunca como artefacto de GitHub: tiene datos de personas), sirve de respaldo
+extra:
 
 ```bash
 supabase link --project-ref tiybkoltyxqzjoxmkqtt          # pide la contraseña de la base
@@ -149,7 +164,8 @@ el único respaldo.** Si el proyecto pasa a Pro (diarios; PITR aparte), verific�
 - **Hotfix**, para no llevar a producción lo que hay en develop:
   1. `git checkout -b hotfix/<descripcion> origin/production` (el ruleset de nombres acepta `hotfix/…`);
   2. el arreglo, con título `fix: …` (y su migración, con timestamp mayor que la última de `production`);
-  3. PR a `production` (squash) → CI → el Release PR pasa a `X.Y.(Z+1)` → mergearlo → deploy como arriba;
+  3. PR a `production` (**merge commit**, como todo PR a `production`) → CI → el Release PR pasa a `X.Y.(Z+1)` →
+     mergearlo → deploy como arriba;
   4. **backport obligatorio** a `develop` (y a `staging`): PR de cherry-pick del mismo commit.
   5. Si el hotfix trajo una migración, las de develop que todavía no están en producción y tienen un timestamp
      **menor** que la del hotfix quedarían fuera de orden en el próximo release (el plan lo frena: «timestamp anterior
@@ -176,7 +192,6 @@ en logs, ni en mensajes.
 | `SUPABASE_ACCESS_TOKEN` | env `production` (secreto) | release.yml, tiles.yml | token de gestión del CLI (link, push, funciones, secretos) | Cristian | sí |
 | `SUPABASE_DB_PASSWORD` | env `production` (secreto) | release.yml | contraseña de la base para `db push` / `migration list` | Cristian | sí |
 | `SUPABASE_PROJECT_ID` | env `production` (secreto) | release.yml, tiles.yml | ref del proyecto; release.yml exige que sea `tiybkoltyxqzjoxmkqtt` | Cristian | sí |
-| `RELEASE_PLEASE_TOKEN` | repo (secreto) | release.yml | abrir el Release PR y crear tag/release (ver abajo) | Cristian | **no** |
 | `SUPABASE_SERVICE_ROLE_KEY` | env `production` (secreto, opcional) | tiles.yml | si falta, se pide al CLI con el token | Cristian | no (opcional) |
 | `SUPABASE_URL` | env `production` (secreto, opcional) | tiles.yml | solo si el proyecto tiene dominio propio | Cristian | no (opcional) |
 | `MAPAS_ZONAS_PRODUCTION` | repo (variable) | tiles.yml | publicar cada hora los mapas de las zonas en producción | Cristian | sí |
@@ -187,13 +202,14 @@ en logs, ni en mensajes.
 
 ¹ El job deploy avisa por nombre cuáles faltan en cada release (`::warning::`); sin ellos la función contesta 503.
 
-**`RELEASE_PLEASE_TOKEN`**: con el `GITHUB_TOKEN` release-please no alcanza, por tres cosas de la configuración actual:
-el repo no deja que Actions abra PRs («Allow GitHub Actions to create and approve pull requests» apagado), la rama del
-Release PR (`release-please--branches--production`) no cumple el ruleset «nomenclatura de ramas», y un PR abierto con
-el `GITHUB_TOKEN` no dispara CI. Sirve un **fine-grained PAT** de un administrador de la organización (Contents, Pull
-requests e Issues en escritura, solo este repo; el bypass del ruleset es de los administradores) o el token de una
-**GitHub App** agregada como bypass del ruleset de nombres. Sin el secreto, `release.yml` falla al principio con ese
-mensaje y no toca nada.
+**release-please con el `GITHUB_TOKEN`** (decisión de Cristian del 30/11; no hay token propio). Hace falta, en la
+configuración del repo (lo deja el orquestador con la cuenta admin):
+- Settings → Actions → General → *Workflow permissions*: **«Allow GitHub Actions to create and approve pull requests»**
+  prendido (hoy apagado);
+- ruleset **«nomenclatura de ramas»**: sumar `refs/heads/release-please--**` a las exclusiones (la rama del Release PR,
+  `release-please--branches--production`, no cumple `^(feature|fix|hotfix|chore|docs|refactor|test)/…` y el único
+  bypass es OrganizationAdmin).
 
-**Environment `production`** (ya configurado): revisor requerido (`osorio-cristian-wt`), solo la rama `production`, y
-los administradores pueden saltear la aprobación. El repo es público, así que el plan permite revisores requeridos.
+El Release PR queda a nombre de `github-actions`, sin CI (ver «Cortar un release», paso 2) y con 1 aprobación pedida
+por el ruleset de `production`, que da Cristian. Con un token personal de Cristian el PR sería suyo y no podría
+aprobarlo. Sin esos dos ajustes, el job `release` falla al abrir el PR o al pushear su rama, y no toca nada más.
