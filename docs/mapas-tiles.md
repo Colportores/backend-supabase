@@ -12,11 +12,13 @@ Esta guía cubre las dos etapas de backend-supabase#42:
   lo tienen, sin ninguna lista en el repo) y **los paquetes de las zonas** se publican **fuera del catálogo público**,
   cada uno con su enlace en `public.zona.paquete_mapa` ([§ Mapas de las zonas](#mapas-de-las-zonas)).
 
-Departamento y Uruguay (backend-supabase#68, con el plan Pro): **la lista fija de departamentos, de Uruguay y de sus
+Departamento y Uruguay (backend-supabase#68): **la lista fija de departamentos, de Uruguay y de sus
 ciudades sale de OpenStreetMap** y vive en el repo ([§ El catálogo de Uruguay](#el-catálogo-de-uruguay-departamentos-y-ciudades-de-openstreetmap),
 backend-supabase#139); el publicador ya corta los dos niveles con esos rectángulos, a pedido (`--solo departamentos|uruguay`).
-Cada nivel tiene su tope por archivo: 50 MB zona y ciudad, 2 GB departamento y Uruguay, con el bucket en 2 GiB
-(backend-supabase#68, [§ Tamaño](#tamaño-tope-por-nivel-y-siempre-zoom-15)); el bucket de 2 GiB necesita el plan Pro.
+El proyecto sigue en el plan Free (decisión de Cristian del 30/11, «Límite Pro»): el tope por archivo es de 50 MB para
+todos los niveles, **cada departamento sale en un archivo** y **todo Uruguay sale partido en archivos de 50 MB**, que la
+app baja y junta ([§ Tamaño](#tamaño-tope-por-archivo-partes-y-siempre-zoom-15)). El bucket a 2 GiB y Uruguay en un solo
+archivo, para cuando se pase a Pro, son de backend-supabase#328.
 
 ## Qué hay en el bucket
 
@@ -33,8 +35,8 @@ mapas/
 ├── paquetes/
 │   ├── ciudad/montevideo.<sha12>.pmtiles       ← una ciudad entera
 │   ├── ciudad/<slug>.parte1de2.<sha12>.pmtiles ← si no entra en 50 MB: dos o más archivos
-│   ├── departamento/<slug>.<sha12>.pmtiles     ← un departamento (tope 2 GB)
-│   └── uruguay/uruguay.<sha12>.pmtiles         ← todo Uruguay (tope 2 GB)
+│   ├── departamento/<slug>.<sha12>.pmtiles     ← un departamento, siempre un archivo (tope 50 MB)
+│   └── uruguay/uruguay.parte1de4.<sha12>.pmtiles ← todo Uruguay, partido en archivos de hasta 50 MB
 └── zonas/
     └── <32 caracteres al azar>.pmtiles         ← el mapa de UNA zona; NO está en el catálogo
 ```
@@ -57,7 +59,8 @@ retoma una descarga pausada con `Range`, termina bien; y por eso los paquetes se
    ciudad (el paquete existe porque la ciudad tiene su rectángulo cargado). `id` (`ciudad-montevideo`, su nombre
    sin tildes y con guiones) es solo el identificador del paquete dentro del catálogo.
 3. **Descargar** cada `partes[].archivo` y comprobar `tamano_bytes` y `sha256`. La descarga se puede reanudar con
-   `Range`. Cada parte pesa como mucho el tope de su nivel: 50 MB una ciudad, 2 GB un departamento o todo Uruguay.
+   `Range`. Cada parte pesa como mucho 50 MB (el tope del plan Free, para todos los niveles). Un departamento es siempre
+   una parte; una ciudad grande y todo Uruguay vienen en varias.
 4. **El estilo** es uno solo: `estilo/colportores.json`. Su fuente de tiles viene con un valor a completar:
    `sources.protomaps.url = "pmtiles://REEMPLAZAR"`. El cliente lo cambia por el archivo del paquete que
    tiene (`pmtiles://<URL o ruta local del .pmtiles>`). Glyphs y sprites ya vienen con URL absoluta del bucket
@@ -213,27 +216,36 @@ sale de este repo.
 el estilo no apunta al bucket o si falta un glyph o un sprite que el estilo pide. Los assets y sus licencias:
 `NOTICE.md` y `assets/NOTICE.md` de lib-mapa.
 
-## Tamaño: tope por nivel y siempre zoom 15
+## Tamaño: tope por archivo, partes y siempre zoom 15
 
-**Tope por archivo, según el nivel** (decisión de Cristian del 23/10, «Tope Pro»: «Un archivo, hasta 2 GB»):
+**Tope por archivo: 50 MB para todos los niveles** (el del plan Free). Decisión de Cristian del 30/11, «Límite Pro»
+(backend-supabase#68): «Sigue gratis: partir Uruguay». Cambia el «un archivo, hasta 2 GB» de «Tope Pro» (23/10) solo para
+todo Uruguay:
 
-| Nivel | Tope por archivo | Por qué |
+| Nivel | Tope por archivo | Partes |
 |---|---|---|
-| zona, ciudad | 50 000 000 bytes (`MAX_BYTES`) | el tope del plan Free; lo que la app baja sola entra en el tope de 300 MB del teléfono |
-| departamento, todo Uruguay | 2 000 000 000 bytes (`MAX_BYTES_AMPLIO`) | un mapa, un archivo; los elige la colportora viendo el peso |
+| zona | 50 000 000 bytes | **una**: se corta por su polígono; si no entra, falla ([§ Mapas de las zonas](#mapas-de-las-zonas)) |
+| ciudad | 50 000 000 bytes | una o más (la política de abajo) |
+| departamento | 50 000 000 bytes | **una**: cada departamento sale en un archivo (pesan de 5,2 a 16 MB); si uno no entrara, el publicador se detiene sin subir nada, no lo parte |
+| todo Uruguay | 50 000 000 bytes | **varias**: 191 MB partidos en archivos de hasta 50 MB (hoy, cuatro) |
 
-El bucket es uno solo, así que acepta el más grande: `file_size_limit` de **2 GiB** (migración 0210, `config.toml` y
-`bucket.mjs`, que `tiles/test/bucket.test.mjs` obliga a coincidir). El tope de cada nivel lo pone el publicador
-(`tiles/src/politica.mjs`, `MAX_BYTES_POR_NIVEL`) y lo vuelve a mirar `validar` del catálogo antes de subirlo. Para que
-Supabase acepte un archivo de más de 50 MB el proyecto tiene que estar en Pro con el límite de archivo subido en su panel:
-**la 0210 se aplica después de eso** (lo hace Cristian).
+El tope (`MAX_BYTES_POR_NIVEL`) y si un nivel se parte (`SE_PARTE_POR_NIVEL`) están en `tiles/src/politica.mjs`; `validar`
+del catálogo los vuelve a mirar antes de subirlo (una parte de más de 50 MB, o un departamento de dos partes, no pasan). El
+bucket sigue con su `file_size_limit` de **50 MiB** (migración 0029, `config.toml` y `bucket.mjs`, que
+`tiles/test/bucket.test.mjs` obliga a coincidir).
+
+**Para cuando se pase a Pro** (backend-supabase#328, no se hace ahora): subir el bucket a 2 GiB con una migración nueva
+(y el límite de archivo del proyecto en su panel, a 2 GiB o más, **antes** de aplicarla: Storage rechaza con 413 un bucket
+con tope mayor al del proyecto), y en `politica.mjs` el tope de departamento y Uruguay a 2 GB y Uruguay sin partir. El
+formato del catálogo no cambia: un paquete con una sola parte ya es lo que la app lee hoy para una ciudad.
 
 **Siempre zoom 15** (decisión de Cristian del 09/11, «Zoom 14»: «Siempre 15, partir en dos»; ADR-011 y ADR-019): los
 números de puerta de OSM solo vienen en las teselas de zoom 15 (0 en zoom 14, medido el 05/11), así que **nunca se baja
 el zoom máximo**. La política (`planificar`):
 
-1. Cortar a zoom 15. Si pesa como mucho el tope de su nivel, listo: un archivo.
-2. Si no, **partir en dos** por la mitad del lado más largo (en metros), y cada mitad que todavía no entre se vuelve a
+1. Cortar a zoom 15. Si pesa como mucho el tope de su nivel, listo: un archivo. Si no entra y el nivel no se parte
+   (departamento), el publicador **se detiene** sin subir nada.
+2. Si no, y el nivel se parte (ciudad, todo Uruguay), **partir en dos** por la mitad del lado más largo (en metros), y cada mitad que todavía no entre se vuelve a
    partir: dos o más archivos, todos a zoom 15, que juntos cubren el rectángulo sin huecos. La app los baja y los junta
    (una fuente de MapLibre por parte, front-colportores-mobile#189).
 3. Si después de 6 cortes (64 archivos) una parte sigue sin entrar, el publicador **se detiene** con un error y no sube
@@ -263,11 +275,12 @@ Con `pmtiles extract --dry-run --maxzoom=15` sobre el build `20261129` de Protom
 | San José | 5,6 MB |
 | Flores | 5,2 MB |
 
-Lo que dice: **todos los departamentos entran en un archivo de menos de 50 MB**, y el de todo Uruguay es un archivo de
-191 MB, lejos del tope de 2 GB (las estimaciones de ADR-011, de 100 a 300 MB por departamento y de 500 MB a 1 GB el país,
-eran altas). El rectángulo de un departamento trae también lo que cae dentro de él de los vecinos.
+Lo que dice: **todos los departamentos entran en un archivo de menos de 50 MB**, incluso con el plan Free, y todo
+Uruguay pesa 191 MB: con el plan Free sale en partes de hasta 50 MB (las estimaciones de ADR-011, de 100 a 300 MB por
+departamento y de 500 MB a 1 GB el país, eran altas). El rectángulo de un departamento trae también lo que cae dentro de
+él de los vecinos.
 
-**Transferencia** (*egress*): el plan Pro trae 250 GB por mes incluidos. Con estos pesos entran unas **1300 descargas
+**Transferencia** (*egress*), para cuando se pase a Pro (#328): el plan Pro trae 250 GB por mes incluidos. Con estos pesos entran unas **1300 descargas
 de todo Uruguay** por mes (250 GB / 191 MB), o unas **15 000 de un departamento** (250 GB / 16 MB, el más pesado). Una
 campaña con decenas de colportores que bajan una vez el mapa de su departamento o del país queda muy por debajo: no es
 un riesgo de costo hoy. Un build nuevo no se publica solo (cada re-corte le hace bajar el mapa otra vez a quien lo tiene).
@@ -350,7 +363,7 @@ de Supabase y no se resuelve desde este repo.
   (la clave anónima no lista `zonas/` ni sube a esa carpeta). Todo lo demás es público: un mapa de OpenStreetMap, una
   paleta y los ids de las ciudades.
 - El bucket solo acepta `application/json`, `application/octet-stream`, `application/x-protobuf`, `image/png`
-  y `text/plain`, y archivos de hasta 2 GiB (migración 0210; el tope de cada nivel lo pone el publicador).
+  y `text/plain`, y archivos de hasta 50 MiB (migración 0029; el de 2 GiB con Pro es de backend-supabase#328).
 
 ## Publicar
 
@@ -388,7 +401,7 @@ node src/cli.mjs catalogo-uruguay [--salida ARCHIVO] [--funcion-sql ARCHIVO] [--
    da de baja la sobrante), si a una de las homónimas le falta el departamento (se carga con
    [`guia-carga-manual.md` § 2](guia-carga-manual.md#2-ciudad)) o si una tiene un nombre sin letras, **se detiene antes
    de subir nada** y dice cuáles y qué hacer;
-2. crea o ajusta el bucket `mapas` (público, 2 GiB, tipos permitidos);
+2. crea o ajusta el bucket `mapas` (público, 50 MiB, tipos permitidos);
 3. sube el estilo, glyphs y sprites;
 4. corta cada ciudad **con margen** ([§ El margen del corte](#el-margen-del-corte-de-una-ciudad)) según la política de tamaño y sube sus partes **solo si ese SHA-256 todavía no está**;
 5. valida y sube el catálogo, **último**; los archivos que el catálogo nuevo ya no nombra quedan anotados en
@@ -713,12 +726,13 @@ De esa lista salen tres cosas:
    | Paquete | `id` | `ambito_id` | Archivo |
    |---|---|---|---|
    | Departamento | `departamento-<slug>` (`departamento-san-jose`) | el **nombre normalizado** del departamento (`san jose`, `rio negro`): sin tildes, en minúsculas, espacios colapsados; es el mismo texto con el que el panel agrupa y con el que la app lo compara con el departamento de la ciudad del colportor | `paquetes/departamento/<slug>.<sha12>.pmtiles` |
-   | Todo Uruguay | `uruguay-uruguay` | **ninguno** (cubre cualquier lugar; hay uno solo) | `paquetes/uruguay/uruguay.<sha12>.pmtiles` |
+   | Todo Uruguay | `uruguay-uruguay` | **ninguno** (cubre cualquier lugar; hay uno solo) | `paquetes/uruguay/uruguay.parte<N>de<M>.<sha12>.pmtiles`, una por parte |
 
    Las mismas garantías que las ciudades: se mira todo antes de subir, el catálogo va último, repetir no sube nada y lo que
-   dejó de estar en el catálogo se borra a los 7 días. El tope por archivo es de **2 GB** («Tope Pro», backend-supabase#68;
-   pesos medidos en [§ Tamaño](#cuánto-pesan-departamento-y-uruguay-medido-el-3011)); subir el de todo Uruguay (191 MB)
-   necesita el bucket de 2 GiB y el proyecto en Pro.
+   dejó de estar en el catálogo se borra a los 7 días. El tope por archivo es de **50 MB** («Límite Pro», 30/11; pesos
+   medidos en [§ Tamaño](#cuánto-pesan-departamento-y-uruguay-medido-el-3011)): cada departamento va en un archivo y todo
+   Uruguay (191 MB) en partes. El Uruguay de un solo archivo publicado antes, si lo hubiera, queda en `retirados` con su
+   gracia de 7 días al publicarlo partido. Uruguay en un archivo, con Pro: backend-supabase#328.
 3. **El alta a mano** (abajo): el departamento de una ciudad nueva se valida contra esta lista.
 
 ### Las ciudades sin área en OSM: un cuadrado aproximado de 4 x 4 km
@@ -764,9 +778,10 @@ select * from public.agregar_ciudad_a_mano('Pueblo Nuevo', 'Rivera');
 
 ## Qué falta
 
-- **Departamento y todo Uruguay**: el código está (#139 la lista y el corte; #68 el tope por nivel, el bucket de 2 GiB y
-  la medición). Falta **publicarlos** en el proyecto real, después de que Cristian suba el límite de archivo en Pro y se
-  aplique la 0210 (`publicar --solo departamentos` y `--solo uruguay`).
+- **Departamento y todo Uruguay**: el código está (#139 la lista y el corte; #68 el tope de 50 MB, el departamento en un
+  archivo, Uruguay partido y la medición). En producción los publica `tiles.yml` después del primer deploy
+  (`publicar --solo departamentos` y `--solo uruguay`). Con Pro, el bucket a 2 GiB y Uruguay en un archivo:
+  backend-supabase#328.
 - **Las ciudades**: las de OpenStreetMap ya están cargadas por la 0109, pero **solo tienen mapa propio las que traen
   rectángulo**. Las 11 de 350 que OSM no delimita llevan, desde la 0213 (#327), un cuadrado aproximado de 4 x 4 km y se
   publican con él hasta el arreglo con Pro (#328). Medir cuánto pesa cada una de las que sí; la política de tamaño se
@@ -792,8 +807,13 @@ select * from public.agregar_ciudad_a_mano('Pueblo Nuevo', 'Rivera');
   la de OpenStreetMap, guardada en el repo con su fuente, su fecha y su atribución; el departamento se elige, nunca se escribe.
 - **Fuera de OSM** (`backend-68-fuera-de-osm`): «A mano, con el departamento de la lista»: solo el nombre, aviso de parecido que
   no frena, marcada `MANUAL` y sin mapa propio hasta tener su área.
-- **Tope Pro**: «Un archivo, hasta 2 GB» para departamento y Uruguay (backend-supabase#68: `politica.mjs`, `validar` y la
-  migración 0210, que se aplica con el proyecto ya en Pro).
+- **Tope Pro**: «Un archivo, hasta 2 GB» para departamento y Uruguay. **Cambiada el 30/11** («Límite Pro», abajo).
+
+## Decisiones tomadas el 30/11
+
+- **Límite Pro** (backend-supabase#68): «Sigue gratis: partir Uruguay». El bucket se queda en 50 MiB (no hay migración que
+  lo suba); cada departamento sale en un archivo y todo Uruguay partido en archivos de 50 MB (`politica.mjs`, `validar`).
+  El bucket a 2 GiB y Uruguay en un solo archivo, para el día que se pase a Pro: backend-supabase#328.
 
 ## Licencias y atribución
 
