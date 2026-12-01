@@ -32,9 +32,10 @@
 --   · el pedido es suyo: la RLS lo esconde si no (`FILA_INEXISTENTE`, como cualquier fila ajena);
 --   · el pedido está DESPACHADO (`RC001`: todavía no salió de la casa editora, o ya está recibido, rechazado o
 --     cancelado);
---   · `recibido_en` creíble (`RC004`): ni más de 5 minutos en el futuro, ni anterior al despacho (si se conoce), ni de
---     más de 72 h antes de que llegue (el tope más amplio de `anulado_at`, 0131, y `fecha_devolucion`, 0172). Una vez
---     recibido, un reintento con otra hora no la cambia: queda la primera;
+--   · `recibido_en` creíble (`RC004`): ni más de 5 minutos en el futuro ni anterior al despacho (si se conoce), como la
+--     hora de la devolución (0172). NO hay tope contra la hora en que sube: un teléfono que estuvo días sin señal confirma
+--     igual (HU-STK-009, «se sube cuando vuelve la conexión»; decisión del agente de decisiones del 30/11 sobre la
+--     revisión del PR 340, mapa §2). Una vez recibido, un reintento con otra hora no la cambia: queda la primera;
 --   · cada línea de 0 a lo despachado (`RC003` si pasa; 23514 si es negativa);
 --   · confirmar no vuelve atrás: una línea ya contada con OTRA cantidad es `42501` («después no se cambia»); con la
 --     misma es un éxito idempotente (reintento). El pedido no vuelve de RECIBIDO desde el teléfono (42501);
@@ -85,8 +86,7 @@
 -- ## Códigos para el teléfono (INVALID como el resto, sin tumbar el lote)
 --
 --   RC001 el pedido no está despachado · RC002 falta contar una línea · RC003 más de lo despachado · RC004 la hora de
---   recepción no es creíble. Se suman a la lista de
---   `sync.aplicar_job`. 42501: ya confirmado con otra cantidad, o un cambio que el teléfono no puede hacer.
+--   recepción no es creíble (futura o anterior al despacho). Se suman a la lista de `sync.aplicar_job`. 42501: ya confirmado con otra cantidad, o un cambio que el teléfono no puede hacer.
 --
 -- ## Los datos
 --
@@ -145,7 +145,7 @@ comment on column public.pedido_casa_editora.despachado_en is
   'Cuándo pasó a DESPACHADO, con la hora del servidor (0216). null mientras no se despachó y en los pedidos que ya '
   'estaban despachados antes de la migración. Baja al teléfono por el pull.';
 comment on column public.pedido_casa_editora.recibido_en is
-  'Cuándo la colportora confirmó lo recibido (0216): la hora de su teléfono, validada (RC004), o la del servidor si no la '
+  'Cuándo la colportora confirmó lo recibido (0216): la hora de su teléfono, validada (RC004: ni futura ni anterior al despacho), o la del servidor si no la '
   'mandó. Baja al teléfono por el pull («Recibido hoy 14:40»).';
 comment on column public.pedido_casa_editora.monto_faltante is
   'Lo que no llegó, en centavos (0216): Σ (despachado − recibido) × precio_unitario de las líneas vivas, fijado al pasar a '
@@ -326,12 +326,12 @@ begin
       raise exception 'Este pedido todavía no salió de la casa editora, así que no se puede confirmar lo recibido. Esperá a que figure como despachado.'
         using errcode = 'RC001';
     end if;
-    -- La hora que el teléfono dice (0216, mapa §2): creíble o RC004. Sin hora, la pone el servidor.
+    -- La hora que el teléfono dice (0216, mapa §2): creíble o RC004. Sin hora, la pone el servidor. Sin tope contra la hora
+    -- en que sube: un teléfono sin señal durante días confirma igual.
     if new.recibido_en is not null
        and (new.recibido_en > now() + interval '5 minutes'
-            or new.recibido_en < now() - interval '72 hours'
             or new.recibido_en < old.despachado_en) then
-      raise exception 'La hora en que confirmaste lo recibido no es válida (no puede ser futura, anterior al despacho ni de hace más de 3 días). Revisá la fecha y la hora de tu teléfono y volvé a confirmar.'
+      raise exception 'La hora en que confirmaste lo recibido no es válida (no puede ser futura ni anterior al despacho del pedido). Revisá la fecha y la hora de tu teléfono y volvé a confirmar.'
         using errcode = 'RC004';
     end if;
     if exists (select 1 from public.pedido_item i
@@ -362,7 +362,7 @@ comment on function public.tg_pedido_casa_editora_cancelar_del_cliente() is
   'BEFORE UPDATE de pedido_casa_editora, solo para authenticated (0124, 0216): el teléfono solo cancela un pedido por '
   'autorizar (no lo borra; uno autorizado lo cancela el coordinador, 42501) o confirma como recibido uno DESPACHADO '
   'con todas sus líneas contadas (RC001 si no está despachado, RC002 si falta contar una línea) y la hora de recepción del '
-  'teléfono (RC004 si es futura, anterior al despacho o de hace más de 72 h). El servidor no pasa por acá.';
+  'teléfono (RC004 si es futura o anterior al despacho; sin tope contra la hora de subida). El servidor no pasa por acá.';
 
 -- ¿Se puede confirmar lo recibido de una línea de este pedido de QUIEN LLAMA? null si sí; AJENO si es de otra o no
 -- existe; ESTADO si ya no está DESPACHADO. Candado compartido sobre el pedido hasta el final de la transacción: la

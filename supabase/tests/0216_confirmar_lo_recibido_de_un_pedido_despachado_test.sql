@@ -144,6 +144,20 @@ insert into public.pedido_item (id, pedido_id, producto_id, cantidad, cantidad_a
   (pg_temp.u('e6'), pg_temp.u('a4'), pg_temp.u('d1'), 1, null, 1500),
   (pg_temp.u('e7'), pg_temp.u('a7'), pg_temp.u('d3'), 10, null, 100);
 
+-- Tres pedidos despachados con la línea ya contada en 0 (no mueven el stock) para las horas de recepción que no son
+-- creíbles: a8 (hora futura) y a9 (anterior al despacho: salió hace 2 días), y uno que sube 5 días después (aa: salió hace
+-- 7 días).
+insert into public.pedido_casa_editora (id, colportor_id, estado, monto_total, monto_autorizado, origen) values
+  (pg_temp.u('a8'), pg_temp.u('b1'), 'DESPACHADO', 0, null, 'COLPORTOR'),
+  (pg_temp.u('a9'), pg_temp.u('b1'), 'DESPACHADO', 0, null, 'COLPORTOR'),
+  (pg_temp.u('aa'), pg_temp.u('b1'), 'DESPACHADO', 0, null, 'COLPORTOR');
+update public.pedido_casa_editora set despachado_en = now() - interval '2 days' where id = pg_temp.u('a9');
+update public.pedido_casa_editora set despachado_en = now() - interval '7 days' where id = pg_temp.u('aa');
+insert into public.pedido_item (id, pedido_id, producto_id, cantidad, cantidad_recibida, precio_unitario) values
+  (pg_temp.u('e9'), pg_temp.u('a8'), pg_temp.u('d3'), 1, 0, 100),
+  (pg_temp.u('ea'), pg_temp.u('a9'), pg_temp.u('d3'), 1, 0, 100),
+  (pg_temp.u('eb'), pg_temp.u('aa'), pg_temp.u('d3'), 1, 0, 100);
+
 -- ---------------------------------------------------------------------------
 -- 1. La forma
 -- ---------------------------------------------------------------------------
@@ -237,23 +251,6 @@ select is(pg_temp.push1(pg_temp.op('08'), 'pedido_item', 'update', pg_temp.recib
           'accepted', 'se cuenta la segunda línea (2 de 2)');
 select is(pg_temp.push1(pg_temp.op('09'), 'pedido_item', 'update', pg_temp.recibida(pg_temp.u('e3'), 18)) ->> 'outcome',
           'accepted', 'y la tercera (18 de 20)');
--- La hora de recepción que dice el teléfono tiene que ser creíble (RC004): ni futura, ni anterior al despacho (a1 salió
--- hace 2 días), ni de hace más de 72 h.
-select is(pg_temp.push1(pg_temp.op('a1'), 'pedido_casa_editora', 'update',
-                        pg_temp.confirma(pg_temp.u('a1'), jsonb_build_object('recibido_en', now() + interval '1 hour'))) ->> 'code',
-          'RC004', 'una hora de recepción futura: invalid RC004');
-select is(pg_temp.push1(pg_temp.op('a2'), 'pedido_casa_editora', 'update',
-                        pg_temp.confirma(pg_temp.u('a1'), jsonb_build_object('recibido_en', now() - interval '60 hours'))) ->> 'code',
-          'RC004', 'anterior al despacho (hace 60 h, y salió hace 48): invalid RC004');
-select is(pg_temp.push1(pg_temp.op('a3'), 'pedido_casa_editora', 'update',
-                        pg_temp.confirma(pg_temp.u('a1'), jsonb_build_object('recibido_en', now() - interval '80 hours'))) ->> 'code',
-          'RC004', 'de hace más de 72 h: invalid RC004');
-select is(pg_temp.mensaje_de($$ update public.pedido_casa_editora set estado = 'RECIBIDO', recibido_en = now() + interval '1 day'
-                               where id = '01920000-0000-7000-8000-0000000034a1' $$),
-          'La hora en que confirmaste lo recibido no es válida (no puede ser futura, anterior al despacho ni de hace más de 3 días). Revisá la fecha y la hora de tu teléfono y volvé a confirmar.',
-          'con el aviso de qué hacer');
-select pg_temp.actuar_como_servidor();
-select is(pg_temp.pedido(pg_temp.u('a1')), 'DESPACHADO/false/-/-/-', 'y el pedido sigue despachado');
 select pg_temp.actuar_como(pg_temp.u('b1'));
 -- El pedido, con la hora de su teléfono y lo que decide el servidor: eso se descarta.
 select is(pg_temp.push1(pg_temp.op('0a'), 'pedido_casa_editora', 'update',
@@ -313,6 +310,29 @@ select is((select abs(extract(epoch from now() - recibido_en)) < 5 from public.p
           true, 'sin hora del teléfono (una versión vieja), la pone el servidor');
 select is(pg_temp.entradas(pg_temp.u('a2')), '-', 'sin movimientos de entrada');
 select is(pg_temp.stock(pg_temp.u('b1'), pg_temp.u('d1')), '6', 'y el stock queda como estaba');
+select pg_temp.actuar_como(pg_temp.u('b1'));
+
+-- La hora de recepción que dice el teléfono tiene que ser creíble (RC004): ni futura ni anterior al despacho. No hay tope
+-- contra la hora en que sube: un teléfono que estuvo días sin señal confirma igual.
+select is(pg_temp.push1(pg_temp.op('a1'), 'pedido_casa_editora', 'update',
+                        pg_temp.confirma(pg_temp.u('a8'), jsonb_build_object('recibido_en', now() + interval '1 hour'))) ->> 'code',
+          'RC004', 'una hora de recepción futura: invalid RC004');
+select is(pg_temp.push1(pg_temp.op('a2'), 'pedido_casa_editora', 'update',
+                        pg_temp.confirma(pg_temp.u('a9'), jsonb_build_object('recibido_en', now() - interval '60 hours'))) ->> 'code',
+          'RC004', 'anterior al despacho (hace 60 h; salió hace 48): invalid RC004');
+select is(pg_temp.mensaje_de($$ update public.pedido_casa_editora set estado = 'RECIBIDO', recibido_en = now() + interval '1 day'
+                               where id = '01920000-0000-7000-8000-0000000034a8' $$),
+          'La hora en que confirmaste lo recibido no es válida (no puede ser futura ni anterior al despacho del pedido). Revisá la fecha y la hora de tu teléfono y volvé a confirmar.',
+          'con el aviso de qué hacer');
+select is(pg_temp.push1(pg_temp.op('a3'), 'pedido_casa_editora', 'update',
+                        pg_temp.confirma(pg_temp.u('aa'), jsonb_build_object('recibido_en', now() - interval '5 days'))) ->> 'outcome',
+          'accepted', 'una confirmación que sube 5 días después (con su hora de entonces) entra');
+select pg_temp.actuar_como_servidor();
+select is(pg_temp.pedido(pg_temp.u('a8')) || ' ' || pg_temp.pedido(pg_temp.u('a9')),
+          'DESPACHADO/false/-/-/- DESPACHADO/false/-/-/-', 'los de hora no creíble siguen despachados');
+select is((select p.estado || '/' || abs(extract(epoch from (now() - interval '5 days') - p.recibido_en))::int / 5
+             from public.pedido_casa_editora p where p.id = pg_temp.u('aa')),
+          'RECIBIDO/0', 'el de 5 días queda RECIBIDO con la hora de entonces');
 select pg_temp.actuar_como(pg_temp.u('b1'));
 
 -- Lo que no se puede confirmar.
