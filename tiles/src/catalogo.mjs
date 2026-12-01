@@ -3,13 +3,13 @@
 // docs/mapas-tiles.md § «El catálogo».
 
 import { createHash } from 'node:crypto';
-import { MAX_BYTES_POR_NIVEL } from './politica.mjs';
+import { MAX_BYTES_POR_NIVEL, SE_PARTE_POR_NIVEL } from './politica.mjs';
 
 export const VERSION_CATALOGO = 1;
 
 /**
  * Del más chico al más grande, como `NivelCobertura` de la app. Departamento y Uruguay se cortan de la lista fija
- * de OSM (`uruguay.mjs`, backend-supabase#139) con su propio tope de tamaño (`politica.mjs`, backend-supabase#68).
+ * de OSM (`uruguay.mjs`, backend-supabase#139); tope y partición por nivel en `politica.mjs` (backend-supabase#68).
  * `zona` figura por orden, pero **el catálogo no lleva paquetes de zona**: el catálogo es público y el archivo
  * de una zona muestra su rectángulo a quien lo baje (decisión de Cristian del 06/10, «Zona pública»). Cada
  * zona guarda el enlace a su paquete en `public.zona.paquete_mapa` y le llega al colportor por el sync;
@@ -161,8 +161,9 @@ export function podarRetirados(catalogo, { borrados, publicados }) {
 /**
  * Lista de errores del catálogo; vacía si está bien.
  * `exigirAmbito: false` solo para un simulacro sin clave, que no puede leer public.ciudad.
- * Cada parte se compara con el tope de su nivel (`MAX_BYTES_POR_NIVEL`: 50 MB zona y ciudad, 2 GB departamento y
- * Uruguay); `maxBytes`, si viene, pisa el tope de todos los niveles (los tests lo usan para no escribir archivos grandes).
+ * Cada parte se compara con el tope de su nivel (`MAX_BYTES_POR_NIVEL`: hoy 50 MB todos, «Límite Pro» del 30/11); un
+ * departamento lleva una sola parte (`SE_PARTE_POR_NIVEL`); `maxBytes`, si viene, pisa el tope de todos los niveles (los
+ * tests lo usan para no escribir archivos grandes).
  */
 export function validar(catalogo, { maxBytes, exigirAmbito = true } = {}) {
   const errores = [];
@@ -205,6 +206,11 @@ export function validar(catalogo, { maxBytes, exigirAmbito = true } = {}) {
     if (!Array.isArray(p.partes) || p.partes.length < 1) {
       falla(`${donde}: sin partes`);
       continue;
+    }
+    // Un departamento sale en un archivo (decisión de Cristian del 30/11, «Límite Pro»); todo Uruguay y una ciudad,
+    // en uno o más.
+    if (SE_PARTE_POR_NIVEL[p.nivel] === false && p.partes.length > 1) {
+      falla(`${donde}: un paquete de ${p.nivel} va en un solo archivo y trae ${p.partes.length} partes`);
     }
     // Un nivel inválido ya falló arriba: sin tope conocido, no se suma otro error por el tamaño.
     const tope = maxBytes ?? MAX_BYTES_POR_NIVEL[p.nivel];

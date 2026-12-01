@@ -26,7 +26,7 @@ import {
   versionDe,
 } from './catalogo.mjs';
 import { ampliarBbox } from './margen.mjs';
-import { planificar, topeDe } from './politica.mjs';
+import { PROFUNDIDAD_MAX, planificar, seParte, topeDe } from './politica.mjs';
 import { sha256DeArchivo } from './recorte.mjs';
 
 export const RUTA_CATALOGO = 'catalogo.json';
@@ -143,10 +143,13 @@ export async function prepararPaquete({ nivel, clave, bbox, extraer, tmp, log = 
     log(`${nivel} ${clave}: zoom ${zoomMax}, ${cuadro.join(',')} → ${(bytes / 1e6).toFixed(1)} MB`);
     return bytes;
   };
-  // El tope sale del nivel (50 MB ciudad, 2 GB departamento y Uruguay); `limites.maxBytes` lo pisa (los tests).
+  // El tope (50 MB) y si se parte salen del nivel (politica.mjs, «Límite Pro» del 30/11): un departamento va en un
+  // archivo, una ciudad y todo Uruguay en uno o más. `limites.maxBytes` pisa el tope (los tests); `profundidadMax`,
+  // los cortes de un nivel que se parte.
   const plan = await planificar(nivel === 'ciudad' ? ampliarBbox(bbox) : bbox, medir, {
     ...limites,
     maxBytes: limites?.maxBytes ?? topeDe(nivel),
+    profundidadMax: seParte(nivel) ? (limites?.profundidadMax ?? PROFUNDIDAD_MAX) : 0,
   });
 
   const partes = [];
@@ -378,9 +381,10 @@ export async function publicarCiudades({
  * Uruguay no existe. Mismo orden y mismas garantías que `publicarCiudades`: se mira todo antes de subir, el
  * catálogo va último y los archivos que dejaron de estar en él se borran a los 7 días.
  *
- * `limites` (`planificar`): sin `maxBytes`, el tope es el del nivel: 2 GB por archivo para departamento y Uruguay
- * (decisión de Cristian del 23/10, «Tope Pro», backend-supabase#68). El bucket tiene que aceptarlo: con el plan Pro y
- * el límite de archivo del proyecto subido (la migración 0210 y `bucket.mjs`).
+ * `limites` (`planificar`): sin `maxBytes`, el tope es el del nivel, 50 MB por archivo (el del plan Free). Decisión
+ * de Cristian del 30/11, «Límite Pro» (backend-supabase#68): cada departamento sale en un archivo (si no entra, falla
+ * sin subir nada) y todo Uruguay sale partido en archivos de hasta 50 MB (`paquetes/uruguay/uruguay.parteNdeM.*`),
+ * que la app baja y junta. Uruguay en un solo archivo, con el bucket a 2 GiB y el plan Pro, es de backend-supabase#328.
  */
 export async function publicarAmplios({
   storage,

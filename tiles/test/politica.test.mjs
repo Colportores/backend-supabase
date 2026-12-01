@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { MAX_BYTES, MAX_BYTES_AMPLIO, PROFUNDIDAD_MAX, ZOOM_TOPE, partirBbox, planificar, topeDe } from '../src/politica.mjs';
+import { MAX_BYTES, PROFUNDIDAD_MAX, ZOOM_TOPE, partirBbox, planificar, seParte, topeDe } from '../src/politica.mjs';
 
 const MONTEVIDEO = [-56.433, -34.945, -55.948, -34.701];
 
@@ -83,17 +83,43 @@ test('si después de PROFUNDIDAD_MAX cortes una parte sigue sin entrar, falla en
   assert.equal(PROFUNDIDAD_MAX, 6);
 });
 
-test('el tope depende del nivel: 50 MB zona y ciudad, 2 GB departamento y Uruguay (decisión del 23/10, «Tope Pro»)', async () => {
-  assert.equal(topeDe('zona'), 50_000_000);
-  assert.equal(topeDe('ciudad'), 50_000_000);
-  assert.equal(topeDe('departamento'), 2_000_000_000);
-  assert.equal(topeDe('uruguay'), 2_000_000_000);
-  assert.equal(MAX_BYTES_AMPLIO, 2_000_000_000);
+test('con el plan Free el tope es 50 MB para todos los niveles («Límite Pro», 30/11; el de Pro es de #328)', () => {
+  for (const nivel of ['zona', 'ciudad', 'departamento', 'uruguay']) assert.equal(topeDe(nivel), 50_000_000, nivel);
+  assert.equal(MAX_BYTES, 50_000_000);
   assert.throws(() => topeDe('barrio'), /sin tope/);
-  // Un departamento de 600 MB entra entero con su tope; con el de una ciudad, se partiría.
-  const { medir } = medidorDe({ 15: 600_000_000 });
-  assert.equal((await planificar(MONTEVIDEO, medir, { maxBytes: topeDe('departamento') })).partes.length, 1);
-  assert.equal((await planificar(MONTEVIDEO, medir, { maxBytes: topeDe('ciudad') })).partes.length, 16);
+});
+
+test('un departamento y una zona van en un archivo; una ciudad y todo Uruguay se pueden partir («Límite Pro», 30/11)', () => {
+  assert.equal(seParte('zona'), false);
+  assert.equal(seParte('departamento'), false);
+  assert.equal(seParte('ciudad'), true);
+  assert.equal(seParte('uruguay'), true);
+  assert.throws(() => seParte('barrio'), /sin regla de partición/);
+});
+
+test('todo Uruguay (191 MB a zoom 15) sale en partes de hasta 50 MB que juntas cubren el país, todas a zoom 15', async () => {
+  const URUGUAY = [-58.44, -34.98, -53.07, -30.08];
+  const { medir } = medidorDe({ 15: 191_000_000 }, URUGUAY);
+  const { partes } = await planificar(URUGUAY, medir, { maxBytes: topeDe('uruguay') });
+  assert.equal(partes.length, 4);
+  assert.ok(partes.every((p) => p.bytes <= 50_000_000 && p.zoom_max === ZOOM_TOPE));
+  const area = ([o, s, e, n]) => (e - o) * (n - s);
+  const cubierto = partes.reduce((suma, p) => suma + area(p.bbox), 0);
+  assert.ok(Math.abs(cubierto - area(URUGUAY)) < 1e-6, 'las partes cubren el rectángulo entero, sin huecos ni solapes');
+});
+
+test('con profundidadMax 0 no se parte: entra en un archivo o falla en voz alta, sin medir mitades', async () => {
+  const { medir, llamadas } = medidorDe({ 15: 16_000_000 });
+  assert.equal((await planificar(MONTEVIDEO, medir, { profundidadMax: 0 })).partes.length, 1);
+  assert.equal(llamadas.length, 1);
+
+  const grande = medidorDe({ 15: 60_000_000 });
+  await assert.rejects(
+    planificar(MONTEVIDEO, grande.medir, { profundidadMax: 0 }),
+    /No entra en un solo archivo de 50000000 bytes a zoom 15 \(pesa 60000000 bytes.*backend-supabase#328/,
+  );
+  assert.equal(grande.llamadas.length, 1, 'no prueba mitades');
+  await assert.rejects(planificar(MONTEVIDEO, grande.medir, { profundidadMax: -1 }), /profundidadMax inválido/);
 });
 
 test('partirBbox corta por el lado más largo, en metros y no en grados', () => {
