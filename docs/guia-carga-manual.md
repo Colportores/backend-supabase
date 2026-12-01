@@ -150,8 +150,8 @@ values ('<nombre real>', '<departamento>', '<id de pais>', <lat>, <lon>, 13,
     pasa). Si algo no cierra, el `insert` falla con el nombre de esa restricción.
   - Cuánto abarcar: la ciudad y los barrios de alrededor donde se trabaja. Cuanto
     más grande, más pesa el mapa: el de Montevideo (el rectángulo de abajo) son ~11 MB.
-    Si un rectángulo pasa de 50 MB, el publicador baja el zoom y, si no alcanza, parte
-    la ciudad ([`docs/mapas-tiles.md`](mapas-tiles.md) § «Tamaño»).
+    Si un rectángulo pasa de 50 MB, el publicador parte la ciudad en dos o más archivos,
+    siempre a zoom 15 ([`docs/mapas-tiles.md`](mapas-tiles.md) § «Tamaño»).
   - Para cambiarlo después, un solo `update` con los cuatro valores juntos
     (el mapa se vuelve a cortar en la próxima publicación, y los teléfonos bajan el
     rectángulo nuevo por el sync):

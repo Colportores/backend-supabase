@@ -26,7 +26,7 @@ import {
   versionDe,
 } from './catalogo.mjs';
 import { ampliarBbox } from './margen.mjs';
-import { planificar } from './politica.mjs';
+import { PROFUNDIDAD_MAX, planificar, seParte, topeDe } from './politica.mjs';
 import { sha256DeArchivo } from './recorte.mjs';
 
 export const RUTA_CATALOGO = 'catalogo.json';
@@ -89,6 +89,16 @@ async function subirCatalogo(storage, catalogo) {
 const PREFIJOS_DE_PAQUETES = ['paquetes/ciudad', 'paquetes/departamento', 'paquetes/uruguay'];
 
 /**
+ * Los archivos de paquetes de TODOS los niveles del catálogo: [{ ruta, actualizado_en }]. El catálogo es uno solo
+ * y su `retirados` mezcla los niveles; quien lo reescribe tiene que ver los archivos de todos, si no, `podarRetirados`
+ * le saca a los otros niveles su fecha de retiro y la corrida siguiente de ese nivel los borra por la fecha de
+ * subida, sin gracia (revisión del PR #319).
+ */
+async function listarPaquetes(storage) {
+  return (await Promise.all(PREFIJOS_DE_PAQUETES.map((prefijo) => storage.listar(prefijo)))).flat();
+}
+
+/**
  * `publicar --solo estilo`: el estilo cambió, así que el catálogo también (su `estilo.version` es lo que
  * le dice a la app que hay un estilo nuevo, igual que `version` en los paquetes). No toca los paquetes.
  *
@@ -108,8 +118,7 @@ export async function publicarCatalogoDeEstilo({ storage, estiloVersion, ahora =
   }
   let aSubir = catalogo;
   if (!previo) {
-    const publicados = (await Promise.all(PREFIJOS_DE_PAQUETES.map((prefijo) => storage.listar(prefijo)))).flat();
-    aSubir = retirarLoQueNadieReferencia(catalogo, publicados, { ahora });
+    aSubir = retirarLoQueNadieReferencia(catalogo, await listarPaquetes(storage), { ahora });
     if (aSubir.retirados.length > 0) {
       log(`aviso: el bucket no tenía catálogo: los ${aSubir.retirados.length} archivos de mapas que hay quedan retirados desde hoy, con su gracia de ${DIAS_DE_GRACIA} días`);
     }
@@ -120,16 +129,16 @@ export async function publicarCatalogoDeEstilo({ storage, estiloVersion, ahora =
 }
 
 /**
- * Recorta una ciudad con la política de tamaño y devuelve sus partes ya con SHA-256 y ruta. Los archivos
- * quedan en `tmp`. (Las zonas no pasan por acá: se cortan por su polígono, ver zonas.mjs.)
+ * Recorta una ciudad, un departamento o todo Uruguay con la política de tamaño y devuelve sus partes ya con SHA-256 y
+ * ruta. Los archivos quedan en `tmp`. (Las zonas no pasan por acá: se cortan por su polígono, ver zonas.mjs.)
  *
  * Una ciudad se corta con margen (`ampliarBbox`, margen.mjs): su rectángulo de `public.ciudad` se alinea a la grilla
  * de teselas z12 y suma una tesela alrededor, para que el mapa no termine en una línea recta. El paquete del
  * catálogo sigue diciendo el rectángulo de la ciudad; el de cada parte es el recortado.
  *
  * @param {object} p
- * @param {string} p.nivel   'ciudad'
- * @param {string} p.clave   nombre del archivo: el slug de la ciudad
+ * @param {string} p.nivel   'ciudad', 'departamento' o 'uruguay'
+ * @param {string} p.clave   nombre del archivo: el slug de la ciudad, del departamento o 'uruguay'
  * @param {number[]} p.bbox
  * @param {(opts: {bbox:number[], zoomMax:number, destino:string}) => Promise<number>} p.extraer  devuelve bytes
  */
@@ -143,7 +152,14 @@ export async function prepararPaquete({ nivel, clave, bbox, extraer, tmp, log = 
     log(`${nivel} ${clave}: zoom ${zoomMax}, ${cuadro.join(',')} → ${(bytes / 1e6).toFixed(1)} MB`);
     return bytes;
   };
-  const plan = await planificar(nivel === 'ciudad' ? ampliarBbox(bbox) : bbox, medir, limites);
+  // El tope (50 MB) y si se parte salen del nivel (politica.mjs, «Límite Pro» del 30/11): un departamento va en un
+  // archivo, una ciudad y todo Uruguay en uno o más. `limites.maxBytes` pisa el tope (los tests); `profundidadMax`,
+  // los cortes de un nivel que se parte.
+  const plan = await planificar(nivel === 'ciudad' ? ampliarBbox(bbox) : bbox, medir, {
+    ...limites,
+    maxBytes: limites?.maxBytes ?? topeDe(nivel),
+    profundidadMax: seParte(nivel) ? (limites?.profundidadMax ?? PROFUNDIDAD_MAX) : 0,
+  });
 
   const partes = [];
   for (const [i, parte] of plan.partes.entries()) {
@@ -205,8 +221,12 @@ async function publicarUnPaquete({ storage, previo, nivel, clave, ambitoId, nomb
  * publicar), no con el previo: un contenido retirado que esta corrida vuelve a hacer vigente no se borra.
  * Sin catálogo previo no se borra nada: lo que hay en el bucket sin figurar en el catálogo pasa a `retirados`
  * desde hoy (ver `retirarLoQueNadieReferencia`).
+ *
+ * `publicados` son los archivos de todos los niveles (`listarPaquetes`): así los retirados de los otros niveles
+ * conservan su `desde`. Pero solo se borra lo del `nivel` que se publica: lo de los otros niveles lo borra su
+ * propia corrida, cuando se cumple su gracia.
  */
-function decidirBorrado({ previo, fusionado, publicados, ahora, log }) {
+function decidirBorrado({ previo, fusionado, publicados, nivel, ahora, log }) {
   if (!previo) {
     const catalogo = podarRetirados(retirarLoQueNadieReferencia(fusionado, publicados, { ahora }), { borrados: [], publicados });
     if (catalogo.retirados.length > 0) {
@@ -214,7 +234,8 @@ function decidirBorrado({ previo, fusionado, publicados, ahora, log }) {
     }
     return { borrar: [], catalogo };
   }
-  const borrar = obsoletos(publicados, fusionado, { ahora });
+  const delNivel = publicados.filter((a) => a.ruta.startsWith(`paquetes/${nivel}/`));
+  const borrar = obsoletos(delNivel, fusionado, { ahora });
   return { borrar, catalogo: podarRetirados(fusionado, { borrados: borrar, publicados }) };
 }
 
@@ -347,9 +368,10 @@ export async function publicarCiudades({
   // Qué se puede borrar se decide ANTES de subir el catálogo, para que el catálogo que se publica ya
   // no recuerde como «retirado» lo que se va a borrar. Si el borrado falla, esos archivos quedan sin
   // fecha de retiro y la próxima corrida los junta por su fecha de subida (ya vieja).
-  // Solo `paquetes/ciudad`: los paquetes de zona no están en el catálogo, viven en `zonas/` y los limpia zonas.mjs.
-  const publicados = await storage.listar('paquetes/ciudad');
-  const { borrar, catalogo } = decidirBorrado({ previo, fusionado, publicados, ahora, log });
+  // Los archivos de todos los niveles del catálogo (para no perder la fecha de retiro de los otros), pero se borra
+  // solo lo de `paquetes/ciudad`. Los paquetes de zona no están en el catálogo, viven en `zonas/` y los limpia zonas.mjs.
+  const publicados = await listarPaquetes(storage);
+  const { borrar, catalogo } = decidirBorrado({ previo, fusionado, publicados, nivel: 'ciudad', ahora, log });
   const errores = validar(catalogo);
   if (errores.length > 0) throw new Error(`El catálogo no es válido:\n  ${errores.join('\n  ')}`);
 
@@ -374,8 +396,10 @@ export async function publicarCiudades({
  * Uruguay no existe. Mismo orden y mismas garantías que `publicarCiudades`: se mira todo antes de subir, el
  * catálogo va último y los archivos que dejaron de estar en él se borran a los 7 días.
  *
- * `limites` (`planificar`): el tope por archivo. Hoy es el de 50 MB del plan Free para todos los niveles, así que
- * un departamento de verdad no entra y se falla en voz alta; el tope de 2 GB con Pro es de backend-supabase#68.
+ * `limites` (`planificar`): sin `maxBytes`, el tope es el del nivel, 50 MB por archivo (el del plan Free). Decisión
+ * de Cristian del 30/11, «Límite Pro» (backend-supabase#68): cada departamento sale en un archivo (si no entra, falla
+ * sin subir nada) y todo Uruguay sale partido en archivos de hasta 50 MB (`paquetes/uruguay/uruguay.parteNdeM.*`),
+ * que la app baja y junta. Uruguay en un solo archivo, con el bucket a 2 GiB y el plan Pro, es de backend-supabase#328.
  */
 export async function publicarAmplios({
   storage,
@@ -434,8 +458,8 @@ export async function publicarAmplios({
     return { catalogo: fusionado, borrados: [] };
   }
 
-  const publicados = await storage.listar(`paquetes/${nivel}`);
-  const { borrar, catalogo } = decidirBorrado({ previo, fusionado, publicados, ahora, log });
+  const publicados = await listarPaquetes(storage);
+  const { borrar, catalogo } = decidirBorrado({ previo, fusionado, publicados, nivel, ahora, log });
   const errores = validar(catalogo, { maxBytes });
   if (errores.length > 0) throw new Error(`El catálogo no es válido:\n  ${errores.join('\n  ')}`);
 

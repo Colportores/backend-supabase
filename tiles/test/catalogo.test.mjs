@@ -21,9 +21,9 @@ const sha = (c) => c.repeat(64).slice(0, 64);
 // Casi todos los tests quieren un catálogo con la versión del estilo ya puesta.
 const fusionar = (previo, nuevos, opciones) => fusionarSuelto(previo, nuevos, { estiloVersion: ESTILO_VERSION, ...opciones });
 
-function parte(letra, bytes = 10_920_234, nivel = 'ciudad', clave = 'montevideo') {
+function parte(letra, bytes = 10_920_234, nivel = 'ciudad', clave = 'montevideo', { n, total } = {}) {
   return {
-    archivo: rutaArchivo({ nivel, clave, sha256: sha(letra) }),
+    archivo: rutaArchivo({ nivel, clave, parte: n, total, sha256: sha(letra) }),
     tamano_bytes: bytes,
     sha256: sha(letra),
   };
@@ -85,6 +85,74 @@ test('un paquete de ciudad sin ambito_id no es válido (la app elige su paquete 
   const sinAmbito = fusionar(null, [paquete({ ambitoId: null })], { ahora: AHORA });
   assert.match(validar(sinAmbito).join('\n'), /ciudad-montevideo: ambito_id falta/);
   assert.deepEqual(validar(sinAmbito, { exigirAmbito: false }), [], 'solo un simulacro sin clave lo deja pasar');
+});
+
+const deDepartamento = (sobrescribir = {}) =>
+  paquete({
+    nivel: 'departamento',
+    clave: 'salto',
+    nombre: 'Salto',
+    ambitoId: 'salto',
+    partes: [parte('d', 16_000_000, 'departamento', 'salto')],
+    ...sobrescribir,
+  });
+
+const deUruguay = (sobrescribir = {}) =>
+  paquete({
+    nivel: 'uruguay',
+    clave: 'uruguay',
+    nombre: 'Uruguay',
+    ambitoId: null,
+    // Todo Uruguay pesa 191 MB a zoom 15: partido en archivos de hasta 50 MB («Límite Pro», 30/11).
+    partes: [48_000_000, 47_000_000, 49_000_000, 47_000_000].map((bytes, i) =>
+      parte('6789'[i], bytes, 'uruguay', 'uruguay', { n: i + 1, total: 4 }),
+    ),
+    ...sobrescribir,
+  });
+
+test('un paquete de departamento sin ambito_id no es válido (la app lo descarta); uno de Uruguay no lleva ámbito', () => {
+  const sinAmbito = fusionar(null, [deDepartamento({ ambitoId: null })], { ahora: AHORA });
+  assert.match(validar(sinAmbito).join('\n'), /departamento-salto: ambito_id falta/);
+  assert.deepEqual(validar(sinAmbito, { exigirAmbito: false }), [], 'un simulacro sin clave lo deja pasar');
+
+  const conAmbito = fusionar(null, [deUruguay({ ambitoId: 'uy' })], { ahora: AHORA });
+  assert.match(validar(conAmbito).join('\n'), /uruguay-uruguay: un paquete de todo Uruguay no lleva ambito_id/);
+});
+
+test('un catálogo con ciudad, departamento y Uruguay partido valida con el tope de 50 MB de todos los niveles («Límite Pro»)', () => {
+  const completo = fusionar(null, [paquete(), deDepartamento(), deUruguay()], { ahora: AHORA });
+  assert.deepEqual(validar(completo), []);
+  assert.deepEqual(completo.paquetes.map((p) => p.nivel), ['ciudad', 'departamento', 'uruguay'], 'del más chico al más grande');
+  const uruguay = completo.paquetes.at(-1);
+  assert.equal(uruguay.partes.length, 4);
+  assert.equal(uruguay.tamano_bytes, 191_000_000, 'el tamaño del paquete es la suma de las partes');
+  assert.match(uruguay.partes[0].archivo, /^paquetes\/uruguay\/uruguay\.parte1de4\.[0-9a-f]{12}\.pmtiles$/);
+
+  // Hasta que se pase a Pro (backend-supabase#328), ni un departamento ni una parte de Uruguay pasan de 50 MB.
+  const deptoGrande = fusionar(null, [deDepartamento({ partes: [parte('d', 50_000_001, 'departamento', 'salto')] })], { ahora: AHORA });
+  assert.match(validar(deptoGrande).join('\n'), /departamento-salto: una parte pesa 50000001 bytes y el tope de departamento es 50000000/);
+  const uruguayEntero = fusionar(null, [deUruguay({ partes: [parte('e', 191_000_000, 'uruguay', 'uruguay')] })], { ahora: AHORA });
+  assert.match(validar(uruguayEntero).join('\n'), /uruguay-uruguay: una parte pesa 191000000 bytes y el tope de uruguay es 50000000/);
+  const justo = fusionar(null, [deUruguay({ partes: [parte('e', 50_000_000, 'uruguay', 'uruguay')] })], { ahora: AHORA });
+  assert.deepEqual(validar(justo), []);
+  // Un `maxBytes` explícito pisa el tope de todos los niveles.
+  assert.match(validar(completo, { maxBytes: 10_000_000 }).join('\n'), /departamento-salto: una parte pesa 16000000 bytes y el tope de departamento es 10000000/);
+});
+
+test('un departamento va en un solo archivo («Límite Pro», 30/11); una ciudad sí puede ir partida', () => {
+  const partido = fusionar(
+    null,
+    [deDepartamento({ partes: [1, 2].map((n) => parte('45'[n - 1], 8_000_000, 'departamento', 'salto', { n, total: 2 })) })],
+    { ahora: AHORA },
+  );
+  assert.match(validar(partido).join('\n'), /departamento-salto: un paquete de departamento va en un solo archivo y trae 2 partes/);
+  const ciudadPartida = fusionar(null, [paquete({ partes: [parte('a', 30_000_000), parte('b', 20_000_000)] })], { ahora: AHORA });
+  assert.deepEqual(validar(ciudadPartida), []);
+});
+
+test('no puede haber dos paquetes de todo Uruguay', () => {
+  const dos = fusionar(null, [deUruguay(), deUruguay({ clave: 'pais', partes: [parte('3', 40_000_000, 'uruguay', 'pais')] })], { ahora: AHORA });
+  assert.match(validar(dos).join('\n'), /hay más de un paquete de todo Uruguay \(uruguay-pais\)/);
 });
 
 test('un paquete de ciudad lleva nivel, ámbito, tamaño, SHA-256 y partes', () => {
@@ -158,7 +226,7 @@ test('validar rechaza lo que la app no podría usar', () => {
   const grande = base();
   grande.paquetes[0].partes[0].tamano_bytes = 50_000_001;
   grande.paquetes[0].tamano_bytes = 50_000_001;
-  assert.match(validar(grande).join('\n'), /el tope es 50000000/);
+  assert.match(validar(grande).join('\n'), /el tope de ciudad es 50000000/);
 
   const suma = base();
   suma.paquetes[0].tamano_bytes += 1;

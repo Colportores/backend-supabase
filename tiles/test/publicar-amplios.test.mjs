@@ -40,14 +40,18 @@ function bucketFalso({ previo = {} } = {}) {
   };
 }
 
-function recorteFalso({ bytes = 20_000 } = {}) {
+/**
+ * `bytes`: lo que escribe y devuelve. `dice`: lo que devuelve como tamaño si no es lo escrito (para probar topes de
+ * cientos de MB sin escribir archivos de cientos de MB: el plan y el catálogo usan el número que devuelve el recorte).
+ */
+function recorteFalso({ bytes = 20_000, dice } = {}) {
   const llamadas = [];
   return {
     llamadas,
     extraer: async ({ bbox, zoomMax, destino }) => {
       llamadas.push({ bbox, zoomMax });
       await writeFile(destino, Buffer.alloc(bytes, `${zoomMax}${bbox.join()}`));
-      return bytes;
+      return dice ?? bytes;
     },
   };
 }
@@ -165,16 +169,107 @@ test('sin catálogo previo (alguien lo borró) la corrida no borra el archivo vi
     assert.deepEqual(validar(catalogo), []);
   }));
 
-test('con el tope de 50 MB del plan Free un departamento de verdad no entra: falla en voz alta y no sube nada', () =>
+/**
+ * Un recorte que «dice» un tamaño proporcional al área que se le pide de `original` (sin escribir archivos de
+ * cientos de MB: escribe 1 kB distinto por rectángulo, así cada parte tiene su SHA-256).
+ */
+function recortePorArea(bytesEntero, original) {
+  const area = ([o, s, e, n]) => (e - o) * (n - s);
+  const llamadas = [];
+  return {
+    llamadas,
+    extraer: async ({ bbox, zoomMax, destino }) => {
+      llamadas.push({ bbox, zoomMax });
+      await writeFile(destino, Buffer.alloc(1000, `${zoomMax}${bbox.join()}`));
+      return Math.round(bytesEntero * (area(bbox) / area(original)));
+    },
+  };
+}
+
+test('sin límites explícitos, cada departamento va en un solo archivo de hasta 50 MB, a zoom 15 («Límite Pro», 30/11)', () =>
   conTmp(async (tmp) => {
     const storage = conEstilo();
-    const recorte = recorteFalso({ bytes: 60_000 });
+    // El departamento más pesado medido el 30/11: 16 MB a zoom 15.
+    const recorte = recorteFalso({ dice: 16_000_000 });
+    const { catalogo } = await publicarAmplios(opciones(storage, recorte, tmp, { nivel: 'departamento', ambitos: [SALTO, SAN_JOSE], limites: undefined }));
+    for (const p of catalogo.paquetes) {
+      assert.equal(p.partes.length, 1, `${p.id}: un archivo`);
+      assert.equal(p.tamano_bytes, 16_000_000);
+      assert.equal(p.zoom_max, 15);
+      assert.match(p.partes[0].archivo, /^paquetes\/departamento\/[a-z-]+\.[0-9a-f]{12}\.pmtiles$/, 'sin sufijo de parte');
+    }
+    assert.equal(recorte.llamadas.length, 2, 'se mide una vez cada uno');
+    assert.deepEqual(validar(catalogo), [], 'validar usa el tope del nivel');
+  }));
+
+test('un departamento que no entra en 50 MB no se parte: falla en voz alta y no se sube nada, ni el catálogo', () =>
+  conTmp(async (tmp) => {
+    const storage = conEstilo();
+    const antes = storage.objetos.get(RUTA_CATALOGO).toString();
+    const recorte = recortePorArea(60_000_000, SALTO.bbox);
     await assert.rejects(
-      publicarAmplios(opciones(storage, recorte, tmp, { nivel: 'departamento', ambitos: [SALTO] })),
-      /No entra en 50000 bytes ni partido en dos .* pasar a Pro \(backend-supabase#68\)/,
+      publicarAmplios(opciones(storage, recorte, tmp, { nivel: 'departamento', ambitos: [SALTO, SAN_JOSE], limites: undefined })),
+      /No entra en un solo archivo de 50000000 bytes.*un departamento sale en un archivo.*backend-supabase#328/s,
     );
     assert.equal(storage.subidas.length, 0);
+    assert.equal(storage.objetos.get(RUTA_CATALOGO).toString(), antes);
+    assert.deepEqual(recorte.llamadas, [{ bbox: SALTO.bbox, zoomMax: 15 }], 'ni baja a 14 ni prueba mitades');
   }));
+
+test('todo Uruguay (191 MB) sale partido en archivos de hasta 50 MB, a zoom 15, que juntos cubren el país', () =>
+  conTmp(async (tmp) => {
+    const storage = conEstilo();
+    const recorte = recortePorArea(191_000_000, URUGUAY.bbox);
+    const { catalogo } = await publicarAmplios(opciones(storage, recorte, tmp, { nivel: 'uruguay', ambitos: [URUGUAY], limites: undefined }));
+    const [p] = catalogo.paquetes;
+    assert.equal(p.id, 'uruguay-uruguay');
+    assert.equal(p.ambito_id, null);
+    assert.deepEqual(p.bbox, URUGUAY.bbox, 'el paquete dice el rectángulo del país; cada parte, el suyo');
+    assert.equal(p.partes.length, 4);
+    assert.equal(p.zoom_max, 15);
+    assert.ok(recorte.llamadas.every((l) => l.zoomMax === 15));
+    assert.ok(p.partes.every((x) => x.tamano_bytes <= 50_000_000));
+    assert.equal(p.tamano_bytes, p.partes.reduce((suma, x) => suma + x.tamano_bytes, 0));
+    assert.deepEqual(
+      p.partes.map((x) => x.archivo.match(/^paquetes\/uruguay\/uruguay\.parte(\d)de4\.[0-9a-f]{12}\.pmtiles$/)?.[1]),
+      ['1', '2', '3', '4'],
+      'en orden, con el formato de partes que la app ya baja (una fuente por parte)',
+    );
+    assert.equal(new Set(p.partes.map((x) => x.sha256)).size, 4);
+    const area = ([o, s, e, n]) => (e - o) * (n - s);
+    assert.ok(Math.abs(p.partes.reduce((suma, x) => suma + area(x.bbox), 0) - area(URUGUAY.bbox)) < 1e-6, 'sin huecos');
+    assert.deepEqual(validar(catalogo), []);
+    // Se suben las cuatro partes y el catálogo, último.
+    assert.deepEqual(storage.subidas, [...p.partes.map((x) => x.archivo), RUTA_CATALOGO]);
+  }));
+
+test('Uruguay en un solo archivo (el de antes de «Límite Pro») pasa a retirados al publicarlo partido: no se borra en el momento', () =>
+  conTmp(async (tmp) => {
+    const storage = conEstilo();
+    await publicarAmplios(opciones(storage, recorteFalso(), tmp, { nivel: 'uruguay', ambitos: [URUGUAY] }));
+    const [entero] = (await storage.bajarJson(RUTA_CATALOGO)).paquetes[0].partes.map((x) => x.archivo);
+    const { catalogo } = await publicarAmplios(
+      opciones(storage, recortePorArea(191_000_000, URUGUAY.bbox), tmp, { nivel: 'uruguay', ambitos: [URUGUAY], limites: undefined, ahora: '2026-10-27T12:00:00Z' }),
+    );
+    assert.equal(catalogo.paquetes[0].partes.length, 4);
+    assert.deepEqual(catalogo.retirados.map((r) => r.archivo), [entero], 'un teléfono que lo está bajando lo sigue encontrando 7 días');
+    assert.ok(storage.objetos.has(entero));
+  }));
+
+test('una ciudad o un departamento de 600 MB no pasan: con el plan Free el tope es 50 MB para todos los niveles', () => {
+  const catalogo = {
+    version: 1,
+    generado_en: AHORA,
+    estilo: { url: 'estilo/colportores.json', version: ESTILO_V },
+    paquetes: [
+      { id: 'ciudad-salto', nivel: 'ciudad', ambito_id: 'c', partes: [{ archivo: 'paquetes/ciudad/salto.aaaaaaaaaaaa.pmtiles', tamano_bytes: 600_000_000, sha256: 'a'.repeat(64) }], tamano_bytes: 600_000_000, version: 'a'.repeat(64) },
+      { id: 'departamento-salto', nivel: 'departamento', ambito_id: 'salto', partes: [{ archivo: 'paquetes/departamento/salto.bbbbbbbbbbbb.pmtiles', tamano_bytes: 600_000_000, sha256: 'b'.repeat(64) }], tamano_bytes: 600_000_000, version: 'b'.repeat(64) },
+    ],
+  };
+  const errores = validar(catalogo).join('\n');
+  assert.match(errores, /paquete ciudad-salto: una parte pesa 600000000 bytes y el tope de ciudad es 50000000/);
+  assert.match(errores, /paquete departamento-salto: una parte pesa 600000000 bytes y el tope de departamento es 50000000/);
+});
 
 test('lo que puede impedir publicar se mira antes de subir nada', () =>
   conTmp(async (tmp) => {
