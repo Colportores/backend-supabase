@@ -89,6 +89,16 @@ async function subirCatalogo(storage, catalogo) {
 const PREFIJOS_DE_PAQUETES = ['paquetes/ciudad', 'paquetes/departamento', 'paquetes/uruguay'];
 
 /**
+ * Los archivos de paquetes de TODOS los niveles del catálogo: [{ ruta, actualizado_en }]. El catálogo es uno solo
+ * y su `retirados` mezcla los niveles; quien lo reescribe tiene que ver los archivos de todos, si no, `podarRetirados`
+ * le saca a los otros niveles su fecha de retiro y la corrida siguiente de ese nivel los borra por la fecha de
+ * subida, sin gracia (revisión del PR #319).
+ */
+async function listarPaquetes(storage) {
+  return (await Promise.all(PREFIJOS_DE_PAQUETES.map((prefijo) => storage.listar(prefijo)))).flat();
+}
+
+/**
  * `publicar --solo estilo`: el estilo cambió, así que el catálogo también (su `estilo.version` es lo que
  * le dice a la app que hay un estilo nuevo, igual que `version` en los paquetes). No toca los paquetes.
  *
@@ -108,8 +118,7 @@ export async function publicarCatalogoDeEstilo({ storage, estiloVersion, ahora =
   }
   let aSubir = catalogo;
   if (!previo) {
-    const publicados = (await Promise.all(PREFIJOS_DE_PAQUETES.map((prefijo) => storage.listar(prefijo)))).flat();
-    aSubir = retirarLoQueNadieReferencia(catalogo, publicados, { ahora });
+    aSubir = retirarLoQueNadieReferencia(catalogo, await listarPaquetes(storage), { ahora });
     if (aSubir.retirados.length > 0) {
       log(`aviso: el bucket no tenía catálogo: los ${aSubir.retirados.length} archivos de mapas que hay quedan retirados desde hoy, con su gracia de ${DIAS_DE_GRACIA} días`);
     }
@@ -212,8 +221,12 @@ async function publicarUnPaquete({ storage, previo, nivel, clave, ambitoId, nomb
  * publicar), no con el previo: un contenido retirado que esta corrida vuelve a hacer vigente no se borra.
  * Sin catálogo previo no se borra nada: lo que hay en el bucket sin figurar en el catálogo pasa a `retirados`
  * desde hoy (ver `retirarLoQueNadieReferencia`).
+ *
+ * `publicados` son los archivos de todos los niveles (`listarPaquetes`): así los retirados de los otros niveles
+ * conservan su `desde`. Pero solo se borra lo del `nivel` que se publica: lo de los otros niveles lo borra su
+ * propia corrida, cuando se cumple su gracia.
  */
-function decidirBorrado({ previo, fusionado, publicados, ahora, log }) {
+function decidirBorrado({ previo, fusionado, publicados, nivel, ahora, log }) {
   if (!previo) {
     const catalogo = podarRetirados(retirarLoQueNadieReferencia(fusionado, publicados, { ahora }), { borrados: [], publicados });
     if (catalogo.retirados.length > 0) {
@@ -221,7 +234,8 @@ function decidirBorrado({ previo, fusionado, publicados, ahora, log }) {
     }
     return { borrar: [], catalogo };
   }
-  const borrar = obsoletos(publicados, fusionado, { ahora });
+  const delNivel = publicados.filter((a) => a.ruta.startsWith(`paquetes/${nivel}/`));
+  const borrar = obsoletos(delNivel, fusionado, { ahora });
   return { borrar, catalogo: podarRetirados(fusionado, { borrados: borrar, publicados }) };
 }
 
@@ -354,9 +368,10 @@ export async function publicarCiudades({
   // Qué se puede borrar se decide ANTES de subir el catálogo, para que el catálogo que se publica ya
   // no recuerde como «retirado» lo que se va a borrar. Si el borrado falla, esos archivos quedan sin
   // fecha de retiro y la próxima corrida los junta por su fecha de subida (ya vieja).
-  // Solo `paquetes/ciudad`: los paquetes de zona no están en el catálogo, viven en `zonas/` y los limpia zonas.mjs.
-  const publicados = await storage.listar('paquetes/ciudad');
-  const { borrar, catalogo } = decidirBorrado({ previo, fusionado, publicados, ahora, log });
+  // Los archivos de todos los niveles del catálogo (para no perder la fecha de retiro de los otros), pero se borra
+  // solo lo de `paquetes/ciudad`. Los paquetes de zona no están en el catálogo, viven en `zonas/` y los limpia zonas.mjs.
+  const publicados = await listarPaquetes(storage);
+  const { borrar, catalogo } = decidirBorrado({ previo, fusionado, publicados, nivel: 'ciudad', ahora, log });
   const errores = validar(catalogo);
   if (errores.length > 0) throw new Error(`El catálogo no es válido:\n  ${errores.join('\n  ')}`);
 
@@ -443,8 +458,8 @@ export async function publicarAmplios({
     return { catalogo: fusionado, borrados: [] };
   }
 
-  const publicados = await storage.listar(`paquetes/${nivel}`);
-  const { borrar, catalogo } = decidirBorrado({ previo, fusionado, publicados, ahora, log });
+  const publicados = await listarPaquetes(storage);
+  const { borrar, catalogo } = decidirBorrado({ previo, fusionado, publicados, nivel, ahora, log });
   const errores = validar(catalogo, { maxBytes });
   if (errores.length > 0) throw new Error(`El catálogo no es válido:\n  ${errores.join('\n  ')}`);
 

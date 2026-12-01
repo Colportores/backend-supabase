@@ -733,6 +733,10 @@ De esa lista salen tres cosas:
    medidos en [§ Tamaño](#cuánto-pesan-departamento-y-uruguay-medido-el-3011)): cada departamento va en un archivo y todo
    Uruguay (191 MB) en partes. El Uruguay de un solo archivo publicado antes, si lo hubiera, queda en `retirados` con su
    gracia de 7 días al publicarlo partido. Uruguay en un archivo, con Pro: backend-supabase#328.
+   Los tres niveles comparten el catálogo y su `retirados`: cada corrida (`--solo ciudades`, `departamentos` o
+   `uruguay`) mira los archivos de **todos** los niveles, así no le quita a otro nivel la fecha de su retiro, pero
+   **solo borra los de su nivel** (lo de los otros lo borra su propia corrida, cumplida la gracia;
+   `tiles/test/gracia-entre-niveles.test.mjs`).
 3. **El alta a mano** (abajo): el departamento de una ciudad nueva se valida contra esta lista.
 
 ### Las ciudades sin área en OSM: un cuadrado aproximado de 4 x 4 km

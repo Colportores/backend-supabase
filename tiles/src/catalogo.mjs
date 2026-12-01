@@ -147,7 +147,8 @@ export function retirarLoQueNadieReferencia(catalogo, publicados, { ahora }) {
 
 /**
  * Saca de `retirados` lo que ya no hace falta recordar: los archivos que se acaban de borrar y los
- * que ya no están en el bucket (`publicados`: [{ ruta, actualizado_en }]).
+ * que ya no están en el bucket (`publicados`: [{ ruta, actualizado_en }]). `publicados` tiene que traer los archivos
+ * de TODOS los niveles del catálogo: un retirado que no figura en la lista se da por borrado y pierde su `desde`.
  */
 export function podarRetirados(catalogo, { borrados, publicados }) {
   const hay = new Set(publicados.map((a) => a.ruta));

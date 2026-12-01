@@ -565,7 +565,7 @@ test('el catálogo no toca lo que hay en zonas/: los paquetes de zona no son suy
       return listarOriginal(prefijo);
     };
     const { catalogo, borrados } = await publicarCiudades(opciones(storage, recorteFalso(), tmp, { ahora: '2026-10-21T12:00:00Z' }));
-    assert.deepEqual(pedidos, ['paquetes/ciudad'], 'solo lista lo suyo');
+    assert.deepEqual(pedidos, ['paquetes/ciudad', 'paquetes/departamento', 'paquetes/uruguay'], 'solo lista los paquetes del catálogo');
     assert.deepEqual(borrados, []);
     assert.ok(storage.objetos.has(archivoDeZona), 'aunque sea viejo (de enero) y ningún catálogo lo nombre');
     assert.ok(!JSON.stringify(catalogo).includes('zonas/'), 'y el catálogo público no lo menciona');
