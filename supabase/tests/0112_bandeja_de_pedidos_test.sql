@@ -364,11 +364,14 @@ select is((select proargnames from pg_proc where oid = 'public.pedidos_de_campan
           array['p_campania_id','pedido_id','numero','colportor_id','nombre','apellido','ciudad_id','ciudad_nombre',
                 'departamento','de_baja','estado','origen','fecha_pedido','productos','unidades',
                 'unidades_autorizadas','monto_total','monto_autorizado','excede_limite','decidido_en',
-                'motivo_rechazo','deshacer_hasta','limite_deuda','supera_limite_por'],
-          'pedidos_de_campania: parámetros y columnas (0204 suma el límite al final)');
+                'motivo_rechazo','deshacer_hasta','limite_deuda','supera_limite_por',
+                'despachado_en','recibido_en','unidades_recibidas','monto_faltante','faltante_decision',
+                'monto_descontado'],
+          'pedidos_de_campania: parámetros y columnas (0204 suma el límite al final, 0216 lo recibido y lo que no llegó)');
 select is((select proargnames from pg_proc where oid = 'public.pedido_lineas(uuid)'::regprocedure),
           array['p_pedido_id','producto_id','producto_nombre','cantidad','cantidad_autorizada',
-                'precio_unitario','subtotal','subtotal_autorizado','stock'], 'pedido_lineas: parámetros y columnas');
+                'precio_unitario','subtotal','subtotal_autorizado','stock','cantidad_recibida'],
+          'pedido_lineas: parámetros y columnas (0216 suma lo recibido al final)');
 select is((select proargnames from pg_proc where oid = 'public.pedido_contexto(uuid)'::regprocedure),
           array['p_pedido_id','numero','colportor_id','nombre','apellido','estado','monto_total','monto_autorizado',
                 'deuda_actual','deuda_con_pedido','por_cobrar','libros_por_entregar',
@@ -486,7 +489,9 @@ select is(pg_temp.fila('c1') - 'pedido_id' - 'numero' - 'colportor_id' - 'fecha_
                              'estado','PENDIENTE_AUTORIZACION','origen','COLPORTOR','productos',3,'unidades',16,
                              'unidades_autorizadas',null,'monto_total',13000,'monto_autorizado',null,
                              'excede_limite',false,'decidido_en',null,'motivo_rechazo',null,'deshacer_hasta',null,
-                             'limite_deuda',null,'supera_limite_por',null),
+                             'limite_deuda',null,'supera_limite_por',null,
+                             'despachado_en',null,'recibido_en',null,'unidades_recibidas',null,'monto_faltante',null,
+                             'faltante_decision',null,'monto_descontado',null),
           'un pedido por autorizar: el colportor, su ciudad, 3 productos y 16 unidades, nada decidido');
 select is(pg_temp.fila('c1') ->> 'colportor_id', pg_temp.u('b1')::text, 'el colportor es b1');
 select is(pg_temp.fila('c1') ->> 'ciudad_id', pg_temp.u('c1')::text, 'y la ciudad, la de su zona actual');
@@ -515,9 +520,9 @@ select is(pg_temp.fila('cd') ->> 'unidades', '6', 'ni sus unidades: 6');
 -- 4. Las líneas
 -- ============================================================================
 select is((select jsonb_agg(l - 'producto_id' order by o) from jsonb_array_elements(pg_temp.lineas(pg_temp.u('a1'), 'c1')) with ordinality t(l, o)),
-          '[{"stock":-2,"cantidad":2,"subtotal":5000,"precio_unitario":2500,"producto_nombre":"Libro Dos","subtotal_autorizado":5000,"cantidad_autorizada":null},
-            {"stock":5,"cantidad":4,"subtotal":6000,"precio_unitario":1500,"producto_nombre":"Libro Uno","subtotal_autorizado":6000,"cantidad_autorizada":null},
-            {"stock":0,"cantidad":10,"subtotal":2000,"precio_unitario":200,"producto_nombre":"Revista Uno","subtotal_autorizado":2000,"cantidad_autorizada":null}]'::jsonb,
+          '[{"stock":-2,"cantidad":2,"subtotal":5000,"precio_unitario":2500,"producto_nombre":"Libro Dos","subtotal_autorizado":5000,"cantidad_autorizada":null,"cantidad_recibida":null},
+            {"stock":5,"cantidad":4,"subtotal":6000,"precio_unitario":1500,"producto_nombre":"Libro Uno","subtotal_autorizado":6000,"cantidad_autorizada":null,"cantidad_recibida":null},
+            {"stock":0,"cantidad":10,"subtotal":2000,"precio_unitario":200,"producto_nombre":"Revista Uno","subtotal_autorizado":2000,"cantidad_autorizada":null,"cantidad_recibida":null}]'::jsonb,
           'las líneas por nombre, con el costo, los subtotales y el stock del colportor (negativo tal cual; el renglón dado de baja, cero)');
 select is(jsonb_array_length(pg_temp.lineas(pg_temp.u('a1'), 'cd')), 2, 'las líneas dadas de baja no salen');
 select is((pg_temp.lineas(pg_temp.u('a1'), 'c2') -> 0 ->> 'cantidad_autorizada'), '1', 'lo autorizado de una línea sale tal cual');
@@ -804,7 +809,9 @@ select is(pg_temp.pedido('d5') - 'created_at' - 'updated_at' - 'sync_version' - 
           jsonb_build_object('colportor_id', pg_temp.u('b1'), 'coordinador_id', null, 'estado', 'PENDIENTE_AUTORIZACION',
                              'monto_total', 1500, 'origen', 'COLPORTOR', 'excede_limite', false, 'created_by', null,
                              'deleted_at', null, 'monto_autorizado', null, 'decidido_por', null, 'decidido_en', null,
-                             'motivo_rechazo', null),
+                             'motivo_rechazo', null, 'despachado_en', null, 'recibido_en', null, 'monto_faltante', null,
+                             'monto_descontado', null, 'faltante_decision', null, 'faltante_decidido_por', null,
+                             'faltante_decidido_en', null),
           'el pedido queda como antes de decidirlo: sin monto autorizado, sin quién decidió ni cuándo');
 select is((pg_temp.des(pg_temp.u('a1'), 'd5') -> 0 ->> 'ya_estaba'), 'true', 'deshacer de nuevo es un reintento: ya_estaba');
 select is(pg_temp.deuda('b1'), 34500::bigint + 7000 + 1500 + 2500, 'y no resta dos veces');

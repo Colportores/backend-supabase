@@ -540,6 +540,24 @@ select * from public.dar_de_baja_mi_cuenta(0);   -- (baja_en, ya_estaba); el 0 e
 - **Errores.** `42501` sin sesión o sin perfil; `22023`; `BA001`; `BA002`; `BA003`. Cada mensaje dice qué pasó y qué hacer.
 - **Qué falta.** La reactivación (HU-ADM-004) tendrá que devolver `auth.users.banned_until` a null. `terminos_version_vigente` no sube a 2: depende de front-colportores-mobile#791 y de la publicación de la v2 (Colportores/terminos#1). El contrato (superficie de RPC), `esquema-datos.md` (eventos de `audit_log`) y HU-AUTH-013 van en docs-organizacion.
 
+### Confirmar lo recibido de un pedido despachado y lo que no llegó (`0216`, backend-supabase#334, HU-STK-009 y HU-STK-003)
+
+Mariela recibe la caja de un pedido `DESPACHADO`, cuenta lo que llegó y confirma en el teléfono, aunque no tenga señal. Cuando vuelve la señal el pedido pasa a `RECIBIDO`, lo recibido entra a su stock y, si llegó menos de lo autorizado, la coordinadora ve la diferencia y elige descontarla de la deuda o esperar (decisiones de Cristian del 30/11, «Recibido» y «No llegó»).
+
+```sql
+-- Lo que sube el teléfono, por sync.push y en este orden (las líneas ANTES que el pedido):
+--   pedido_item          update { id, cantidad_recibida }   -- de 0 a lo despachado (cantidad_autorizada o, si no hay, cantidad)
+--   pedido_casa_editora  update { id, estado: 'RECIBIDO', recibido_en }   -- recibido_en = la hora del teléfono (opcional)
+select * from public.decidir_lo_que_no_llego('<pedido>', 'DESCONTAR');   -- o 'ESPERAR'
+```
+
+- **Qué valida el servidor.** Solo la dueña; solo desde `DESPACHADO` (`RC001`); la hora `recibido_en` creíble (`RC004`: no futura, no anterior al despacho, no de hace más de 72 h); cada línea de 0 a lo despachado (`RC003` si pasa, `23514` si es negativa); confirmar no vuelve atrás (una línea ya contada con otra cantidad es `42501`; con la misma, un éxito idempotente); el pedido no pasa a `RECIBIDO` con una línea sin contar (`RC002`). Las dos `update` no comparan `sync_version` (como cancelar, 0138): una confirmación no se pierde por un `conflict`. «Con todo en cero no se confirma» es de la pantalla: el servidor lo acepta.
+- **Qué hace al pasar a `RECIBIDO`** (por cualquier camino). Guarda `recibido_en` (la hora del teléfono; la del servidor si no la mandó) y `monto_faltante` (Σ (despachado − recibido) × `precio_unitario`); deja un `movimiento_stock` `ENTRADA_PEDIDO` por cada línea recibida y la suma al `stock` (baja en el pull); evento `pedido_recibido`. Al pasar a `DESPACHADO` guarda `despachado_en`. Los pedidos que ya estaban despachados o recibidos antes de la migración quedan sin marcas.
+- **Lo que no llegó.** `decidir_lo_que_no_llego(pedido, 'DESCONTAR' | 'ESPERAR')` (ADMIN o el coordinador de la campaña, como autorizar). `DESCONTAR` baja `cuenta_colportor.deuda_total` por `monto_faltante`, deja `monto_descontado` y es definitivo; `ESPERAR` solo marca (puede pasar a `DESCONTAR`); repetir la decisión es `ya_estaba`. Errores: `PE001` no existe, `PE006` no está recibido, `PE007` no falta nada, `PE008` decisión inválida, `PE009` ya se descontó. Qué pasa cuando llega lo que se esperó (o ya se descontó) lo decide Cristian: no está implementado.
+- **El saldo por pedido.** `mi_deuda_con_la_casa_editora()` reparte con `monto_autorizado − monto_descontado`, así la suma de los saldos da la deuda total.
+- **Lo que lee el panel.** `pedidos_de_campania` suma al final `despachado_en`, `recibido_en`, `unidades_recibidas`, `monto_faltante`, `faltante_decision` y `monto_descontado`; `pedido_lineas`, `cantidad_recibida`.
+- **Qué falta en docs-organizacion.** `esquema-datos.md` (columnas y reglas), el contrato (§2, §2.4, códigos `RC001` a `RC004` y `PE006` a `PE009`, el orden del lote) y HU-STK-003 / HU-STK-009.
+
 ## El cobro: tarjeta, transferencia y anulación (0072)
 
 Desde la migración `0072` (backend-supabase#133, decisiones de Cristian del 23/10 en front-colportores-mobile#164 y #168: «Datos cobro», «Anulación» y «Anular 72 h») `cobranza`:
