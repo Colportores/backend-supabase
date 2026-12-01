@@ -461,6 +461,19 @@ function tabla(m: Maqueta, reporte: ReporteArmado): void {
     m.linea(MARGEN, m.y + alto, MARGEN + ANCHO_UTIL, m.y + alto, COLOR_BORDE_SUAVE);
     m.y += alto;
   });
+
+  // Las columnas que se ven en pantalla y el informe todavía no arma: se nombran, no se callan.
+  if (reporte.columnasSinArmar && reporte.columnasSinArmar.length > 0) {
+    const texto = envolver(
+      m.medidor,
+      "normal",
+      7.5,
+      `Todavía no disponibles en el informe: ${reporte.columnasSinArmar.join(", ")}`,
+      ANCHO_UTIL,
+    );
+    m.asegurar(texto.length * 7.5 * INTERLINEADO + 12);
+    m.y += m.parrafo(MARGEN, m.y + 8, texto, "normal", 7.5, COLOR_SUAVE) + 8;
+  }
 }
 
 /** Qué va en cada página del informe. */

@@ -39,7 +39,8 @@ pone solos con `supabase.functions.invoke`).
           | { "tipo": "departamento", "departamento": "Rivera" }
           | { "tipo": "ciudad", "ciudadId": "uuid | sin-zona" }
           | { "tipo": "colportor", "colportorId": "uuid" },
-  "granularidad": "dia" | "semana" | "mes"
+  "granularidad": "dia" | "semana" | "mes",
+  "columnas": ["ventas", "horas"]   // opcional
 }
 ```
 
@@ -47,6 +48,17 @@ pone solos con `supabase.functions.invoke`).
 en el selector del panel: solo vale si figura en `campanias_del_coordinador()` de quien llama; si falta o ya no figura,
 se usa la primera (igual que el panel). Un `ambito` que ya no existe en los datos vuelve a «Todas las ciudades» (y el
 informe lo dice en «Ver»). El cuerpo no puede pasar de 4 KB.
+
+`columnas` (opcional, backend-supabase#325, HU-REP-005) son las columnas que el panel tiene en pantalla, en su orden: el
+informe sale con esas y no con todas, así sale lo que se ve aunque el guardado de «Cómo ves Reportes» haya fallado.
+Tiene que ser una lista de columnas conocidas, sin repetir (`horas`, `visitas`, `casas`, `presentaciones`,
+`porcentajeRechazo`, `porcentajeNoContesta`, `ventas`, `bonificables`, `monto`, `porCobrar`, `diasTrabajados`,
+`promedio`, `acompaniadas`: la misma lista que valida `public.error_de_preferencia_de_reporte()` de la migración 0212;
+`COLPORTOR` va siempre primera y no figura); cualquier otra cosa es `400 pedido_invalido`. Sin el parámetro, o vacío (el
+panel muestra las de todos), salen todas, como antes. Hoy el informe arma `horas`, `presentaciones`, `ventas` y `monto`:
+una columna conocida que todavía no arma se salta sin error pero se nombra: al pie de la tabla el PDF dice «Todavía no
+disponibles en el informe: CASAS, % RECHAZO» (decisión del 30/11; las cifras nuevas, en backend-supabase#331); si no
+queda ninguna, salen todas (nunca una tabla vacía). Las tarjetas no cambian.
 
 | Resultado                                          | Cuándo                                                                                     | Cuerpo                                                                                                                                                                                 |
 | -------------------------------------------------- | ------------------------------------------------------------------------------------------ | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
