@@ -20,7 +20,9 @@ fallas=0
 falla() { echo "::error::$*" >&2; fallas=1; }
 
 # Sin las líneas de comentario: los comentarios pueden nombrar lo prohibido para explicarlo.
-codigo() { grep -v -E '^[[:space:]]*#' "$1"; }
+# Con `| grep -q` el lector cierra el caño en la primera coincidencia y este grep muere por SIGPIPE (141): con pipefail
+# eso era una falla al azar. Se tolera solo el 141; un archivo que falta (2) sigue fallando.
+codigo() { local rc=0; grep -v -E '^[[:space:]]*#' "$1" || rc=$?; [ "$rc" -le 1 ] || [ "$rc" -eq 141 ]; }
 
 for wf in .github/workflows/deploy.yml .github/workflows/release.yml; do
   [ -f "$wf" ] || { falla "falta $wf"; continue; }
