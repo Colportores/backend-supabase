@@ -1,0 +1,50 @@
+name: Título del PR
+
+# Los PR se mergean con squash: el título del PR es el commit que queda en la rama y el que lee release-please para
+# calcular la versión y escribir el CHANGELOG (docs/releases.md). Un título fuera de Conventional Commits no sube la
+# versión ni aparece en las notas, así que se frena acá.
+#
+# `pull_request` (no `pull_request_target`): en un PR de un fork corre con un token de solo lectura y sin secretos.
+on:
+  pull_request:
+    types: [opened, edited, reopened, synchronize]
+    branches: [develop, staging, production]
+
+permissions: {}
+
+concurrency:
+  group: pr-titulo-${{ github.event.pull_request.number }}
+  cancel-in-progress: true
+
+jobs:
+  titulo:
+    name: título · Conventional Commits
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      pull-requests: read
+    steps:
+      - uses: amannn/action-semantic-pull-request@2252a14e810aa9b85c2d560bd7070c802206ecf6 # v6.1.2
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+        with:
+          # feat → minor, fix/perf → patch, `!` o «BREAKING CHANGE:» → mayor (minor mientras sea 0.x). El resto no
+          # sube la versión.
+          types: |
+            feat
+            fix
+            perf
+            revert
+            docs
+            refactor
+            test
+            build
+            ci
+            chore
+            style
+          requireScope: false
+          # Que haya algo después de los dos puntos y que no termine en punto.
+          subjectPattern: ^\S.*[^.]$
+          subjectPatternError: |
+            El asunto «{subject}» del título «{title}» tiene que empezar sin espacio y no terminar en punto.
+            Formato: `tipo(alcance opcional): qué cambia`, p. ej. `feat: la cuenta muestra el saldo por pedido`.

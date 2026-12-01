@@ -275,6 +275,41 @@ un riesgo de costo hoy. Un build nuevo no se publica solo (cada re-corte le hace
 Cada descarga de Montevideo son 10,9 MB: conviene mirar en el panel de Supabase el límite mensual de salida
 (*egress*) del plan antes de que el piloto tenga muchos teléfonos bajando el mapa.
 
+## El margen del corte de una ciudad
+
+`pmtiles extract --bbox` copia solo las teselas que tocan el rectángulo. Con el rectángulo de la ciudad a secas, fuera de
+él no hay nada: el mapa termina en una **línea recta**, y esa línea **salta en cada zoom entero** (en zoom bajo la tesela
+es grande y trae algo de alrededor; en zoom alto, solo el rectángulo). Se veía en las 340 ciudades de la demo (222 tienen
+un lado de menos de 2 km, así que ya en el zoom inicial 13 el contenido era un cuadrado flotante) y las zonas que se pasan
+del rectángulo quedaban cortadas (diagnóstico del 30/11).
+
+`tiles/src/margen.mjs` (`ampliarBbox`) arregla la causa antes de cortar, solo para el nivel **ciudad** (departamento y
+Uruguay son enormes y no lo necesitan; las zonas se cortan por su polígono):
+
+1. el rectángulo se **alinea a la grilla de teselas z12** (~8-10 km de lado): en todo zoom ≥ 12 el área cubierta es
+   exactamente la misma, así que el borde ya no se mueve al acercar;
+2. y suma **1 tesela z12 alrededor** (`MARGEN_TESELAS`): al menos ~8 km de contexto (rutas, pueblos vecinos) por lado. Con el
+   zoom inicial 13 del panel (~16 km de ancho) el borde queda fuera de la pantalla; se vuelve a ver al alejar por debajo del
+   zoom 12 (poner un `minZoom` en el cliente es otro trabajo). Una ciudad chica pasa a un cuadrado de 3×3 teselas (~25 km).
+
+El **paquete del catálogo sigue diciendo el rectángulo de la ciudad** (`paquetes[].bbox` = el de `public.ciudad`);
+`partes[].bbox` es el rectángulo que de verdad se cortó (el ampliado), y es también el `bounds` del encabezado del `.pmtiles`.
+
+Por qué z12 + 1 y no z13 + 1 o z12 sin margen, medido con el build `20261130` (MB a zoom 15):
+
+| ciudad | sin margen | z12 sin margen | z13 + 1 | **z12 + 1** |
+|---|---|---|---|---|
+| Libertador San Martín | 0,67 | 0,75 | 0,88 | **1,57** |
+| Achar (1,2 × 1,3 km) | 0,36 | 0,39 | 0,42 | **0,76** |
+| Isidoro Noblía | 0,37 | 0,40 | 0,66 | **0,90** |
+| Ciudad de la Costa | 1,71 | 2,29 | 3,77 | **6,40** |
+| Montevideo | 10,95 | 11,63 | 11,99 | **12,78** |
+
+z12 sin margen deja la ciudad a ras del borde, y z13 + 1 deja el borde justo en el límite de la pantalla del zoom inicial y
+recién se estabiliza desde z13. z12 + 1 cuesta ~0,4-4,7 MB más por ciudad (lo más es Ciudad de la Costa, que ahora cubre
+parte de Montevideo) y ninguna se acerca a los 50 MB. Cambiar el margen es cambiar `ZOOM_GRILLA` y `MARGEN_TESELAS` y
+**volver a publicar**: el `version` de cada paquete cambia y cada teléfono baja su mapa de nuevo.
+
 ## CORS y Range
 
 PMTiles lee por rangos de bytes (`Range`), también desde el navegador. Se espera que el CORS lo ponga el gateway
@@ -328,7 +363,9 @@ descarga).
 **Qué se publica lo dice la base, no el repo.** Cada ciudad guarda su rectángulo en `public.ciudad`
 (`bbox_oeste`, `bbox_sur`, `bbox_este`, `bbox_norte`, migración 0031; se carga como dice
 [`guia-carga-manual.md` § 2](guia-carga-manual.md#2-ciudad)) y el publicador publica **las ciudades que lo tienen**. Una
-ciudad sin rectángulo no tiene mapa propio: el publicador la lista («ciudades sin rectángulo …») y sigue. Cada zona
+ciudad sin rectángulo no tiene mapa propio: el publicador la lista («ciudades sin rectángulo …») y sigue; las 11 que OSM
+no delimita llevan un cuadrado aproximado de 4 x 4 km y se publican como las demás
+([abajo](#las-ciudades-sin-área-en-osm-un-cuadrado-aproximado-de-4-x-4-km)). Cada zona
 se corta por su polígono (`public.zona.poligono_geojson`).
 
 ```
@@ -353,7 +390,7 @@ node src/cli.mjs catalogo-uruguay [--salida ARCHIVO] [--funcion-sql ARCHIVO] [--
    de subir nada** y dice cuáles y qué hacer;
 2. crea o ajusta el bucket `mapas` (público, 2 GiB, tipos permitidos);
 3. sube el estilo, glyphs y sprites;
-4. corta cada ciudad según la política de tamaño y sube sus partes **solo si ese SHA-256 todavía no está**;
+4. corta cada ciudad **con margen** ([§ El margen del corte](#el-margen-del-corte-de-una-ciudad)) según la política de tamaño y sube sus partes **solo si ese SHA-256 todavía no está**;
 5. valida y sube el catálogo, **último**; los archivos que el catálogo nuevo ya no nombra quedan anotados en
    `retirados`, con la fecha de esta corrida;
 6. borra los archivos retirados hace más de **7 días** ([§ Qué se borra y cuándo](#qué-se-borra-y-cuándo));
@@ -650,7 +687,7 @@ La lista es [`tiles/datos/uruguay-osm.json`](../tiles/datos/uruguay-osm.json):
 | `fuente` | De dónde salió: © OpenStreetMap contributors, ODbL 1.0, la vía (Overpass), **de qué día son los datos de OSM** (`datos_osm_de`) y cuándo se armó la lista (`generado_en`) |
 | `pais` | Uruguay y su rectángulo `[oeste, sur, este, norte]` (la relación `relation/287072`) |
 | `departamentos` | Los 19, con su nombre de OSM («Paysandú», «Río Negro», «Treinta y Tres»…), su código ISO 3166-2 y su rectángulo |
-| `ciudades` | Las ciudades, pueblos y villas (`place` = `city`, `town` o `village`) con nombre: su departamento, su centro y su rectángulo **cuando OSM trae el límite** (el límite administrativo de nivel 8 con el mismo nombre que contiene al centro; si un lugar está mapeado como área, el suyo). Sin límite en OSM, `bbox` es `null`: **no se inventa un rectángulo** y la ciudad no tiene mapa propio hasta tener uno |
+| `ciudades` | Las ciudades, pueblos y villas (`place` = `city`, `town` o `village`) con nombre: su departamento, su centro y su rectángulo **cuando OSM trae el límite** (el límite administrativo de nivel 8 con el mismo nombre que contiene al centro; si un lugar está mapeado como área, el suyo). Sin límite en OSM, `bbox` es `null` en esta lista (**no se inventa ahí**: la lista dice lo que OSM trae); las 11 ciudades que están en ese caso llevan en `public.ciudad` un cuadrado aproximado de 4 x 4 km, por decisión de Cristian ([abajo](#las-ciudades-sin-área-en-osm-un-cuadrado-aproximado-de-4-x-4-km)) |
 | `descartados` | Lo que se dejó afuera al armarla, con el motivo: un pueblo repartido entre departamentos (OSM lo mapea con un solo nodo: Agraciada, Merinos, Tambores, Cerro Chato) queda en uno solo, el que fija `DEPARTAMENTO_DE_LOS_PUEBLOS_REPARTIDOS` en `tiles/src/uruguay.mjs`, y uno nuevo que no figure ahí cae en el primero A-Z y se anota para decidirlo; dos del mismo nombre en un departamento son uno (queda el de mayor categoría y población) |
 
 Se arma con `node src/cli.mjs catalogo-uruguay` (Overpass, de a una consulta y con espera creciente si el servidor está
@@ -684,6 +721,26 @@ De esa lista salen tres cosas:
    necesita el bucket de 2 GiB y el proyecto en Pro.
 3. **El alta a mano** (abajo): el departamento de una ciudad nueva se valida contra esta lista.
 
+### Las ciudades sin área en OSM: un cuadrado aproximado de 4 x 4 km
+
+Decisión de Cristian del 30/11, «Sin área OSM»: **«cuadrado aproximado… un 4x4 por ahora en producción también (issue para
+arreglarlo con el Pro)»** (arreglo de fondo: backend-supabase#328). La regla «no se inventa un rectángulo» de arriba
+vale para la lista de OSM, no para la base: las **11 ciudades** de la lista que OSM no delimita (Balneario Solís, Estanzuela,
+Guazú-Virá, Hipódromo, Las Toscas de Caraguatá, Las Violetas, Mal Abrigo, Minas de Narancio, Playa Linda, San Luis y Santa
+María; en la lista de OSM «Balnerario Solís» y «Santa Maria», como las escribe OSM) llevan en `public.ciudad` un rectángulo
+**aproximado de 4 x 4 km** centrado en su `lat_centro`/`lon_centro`, y con él el publicador les corta y publica su paquete
+como a cualquier otra ciudad (el corte se alinea después a la grilla de teselas z12, así que el mapa es algo más grande).
+
+- **Se reconoce y se reemplaza**: `ciudad.bbox_aproximado = true` (migración 0213). Al cargar el límite real se actualizan
+  los cuatro `bbox_*` **y** se pone `bbox_aproximado = false`; la base no deja marcar como aproximada una ciudad sin
+  rectángulo.
+- **Cómo se carga**: la migración 0213 se lo pone a las 11 que ya estén (la demo); `cargar_catalogo_ciudades()` se lo pone a
+  las que cargue después (producción, donde la lista se carga cuando exista el país Uruguay) y devuelve cuántas en
+  `rectangulos_aproximados`. Solo a ciudades **vivas de Uruguay, sin rectángulo y que la lista trae sin límite**: nunca a
+  una ciudad con rectángulo (de OSM o cargado a mano), dada de baja, cargada a mano que no figura en la lista ni de otro
+  país. Es idempotente.
+- **Para publicar los 11 paquetes**: `publicar --solo ciudades` (tiles.yml), como siempre; sin cambios en el publicador.
+
 ### Una ciudad que no está en OSM: el alta a mano
 
 Decisión de Cristian del 23/10, «Fuera de OSM»: **«A mano, con el departamento de la lista»**. Si un pueblo o barrio no
@@ -711,8 +768,9 @@ select * from public.agregar_ciudad_a_mano('Pueblo Nuevo', 'Rivera');
   la medición). Falta **publicarlos** en el proyecto real, después de que Cristian suba el límite de archivo en Pro y se
   aplique la 0210 (`publicar --solo departamentos` y `--solo uruguay`).
 - **Las ciudades**: las de OpenStreetMap ya están cargadas por la 0109, pero **solo tienen mapa propio las que traen
-  rectángulo**; las que no (11 de 350 el 26/10) no se publican. Medir cuánto pesa cada una de las que sí; la política de
-  tamaño se ocupa del resto.
+  rectángulo**. Las 11 de 350 que OSM no delimita llevan, desde la 0213 (#327), un cuadrado aproximado de 4 x 4 km y se
+  publican con él hasta el arreglo con Pro (#328). Medir cuánto pesa cada una de las que sí; la política de tamaño se
+  ocupa del resto.
 - **El contrato del sync**: `zona.paquete_mapa` (y `ciudad.bbox_*`) ya viajan en el pull, porque el pull serializa todas
   las columnas, pero **no están en `docs-organizacion/contrato`**. Entran en un PR de docs aparte, que revisa Bruno
   (decisión de Cristian): hasta entonces la app puede leerlas pero el contrato no las promete.

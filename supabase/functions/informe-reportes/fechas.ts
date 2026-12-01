@@ -71,6 +71,17 @@ export function lunesDe(fecha: Fecha): Fecha {
   return sumarDias(fecha, -((diaDeSemana(fecha) + 6) % 7));
 }
 
+/** El día 1 del mes de la fecha (`2026-10-21` → `2026-10-01`). */
+export function primerDiaDelMes(fecha: Fecha): Fecha {
+  return `${fecha.slice(0, 7)}-01`;
+}
+
+/** El día 1 del mes que sigue al de la fecha (`2026-12-21` → `2027-01-01`). */
+export function primerDiaDelMesSiguiente(fecha: Fecha): Fecha {
+  const [anio, mes] = fecha.split("-").map(Number);
+  return new Date(Date.UTC(anio, mes, 1)).toISOString().slice(0, 10);
+}
+
 /** Mes de la fecha como número corrido (año × 12 + mes), para comparar y recorrer meses. */
 export function numeroDeMes(fecha: Fecha): number {
   const [anio, mes] = fecha.split("-").map(Number);

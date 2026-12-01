@@ -25,6 +25,7 @@ import {
   validar,
   versionDe,
 } from './catalogo.mjs';
+import { ampliarBbox } from './margen.mjs';
 import { planificar, topeDe } from './politica.mjs';
 import { sha256DeArchivo } from './recorte.mjs';
 
@@ -122,6 +123,10 @@ export async function publicarCatalogoDeEstilo({ storage, estiloVersion, ahora =
  * Recorta una ciudad, un departamento o todo Uruguay con la política de tamaño y devuelve sus partes ya con SHA-256 y
  * ruta. Los archivos quedan en `tmp`. (Las zonas no pasan por acá: se cortan por su polígono, ver zonas.mjs.)
  *
+ * Una ciudad se corta con margen (`ampliarBbox`, margen.mjs): su rectángulo de `public.ciudad` se alinea a la grilla
+ * de teselas z12 y suma una tesela alrededor, para que el mapa no termine en una línea recta. El paquete del
+ * catálogo sigue diciendo el rectángulo de la ciudad; el de cada parte es el recortado.
+ *
  * @param {object} p
  * @param {string} p.nivel   'ciudad', 'departamento' o 'uruguay'
  * @param {string} p.clave   nombre del archivo: el slug de la ciudad, del departamento o 'uruguay'
@@ -139,7 +144,10 @@ export async function prepararPaquete({ nivel, clave, bbox, extraer, tmp, log = 
     return bytes;
   };
   // El tope sale del nivel (50 MB ciudad, 2 GB departamento y Uruguay); `limites.maxBytes` lo pisa (los tests).
-  const plan = await planificar(bbox, medir, { ...limites, maxBytes: limites?.maxBytes ?? topeDe(nivel) });
+  const plan = await planificar(nivel === 'ciudad' ? ampliarBbox(bbox) : bbox, medir, {
+    ...limites,
+    maxBytes: limites?.maxBytes ?? topeDe(nivel),
+  });
 
   const partes = [];
   for (const [i, parte] of plan.partes.entries()) {

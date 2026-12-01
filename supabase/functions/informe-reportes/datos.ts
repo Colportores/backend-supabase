@@ -1,12 +1,22 @@
-import type { ColportorDelReporte, VentasDelDia } from "./calculo.ts";
-import { diasEntre, esDiaIso, type Fecha, lunesDe, sumarDias } from "./fechas.ts";
+import type { CifrasDeVisitas, ColportorDelReporte, Granularidad, VentasDelDia } from "./calculo.ts";
+import {
+  diasEntre,
+  esDiaIso,
+  type Fecha,
+  lunesDe,
+  primerDiaDelMes,
+  primerDiaDelMesSiguiente,
+  sumarDias,
+} from "./fechas.ts";
 
 /**
  * Lo que el informe lee de la base: las mismas RPC que usa la vista 32 del panel (Reportes), llamadas con el JWT de la
  * coordinadora (manda la RLS: la función nunca usa la clave de servicio):
  *
  *   · `campanias_del_coordinador()` (0033): la campaña, con su inicio y su fin.
- *   · `horas_por_ciudad_y_colportor()` (0060) y `ventas_por_ciudad_y_colportor()` (0061), por día.
+ *   · `horas_por_ciudad_y_colportor()` (0060) y `ventas_por_ciudad_y_colportor()` (0061), por día. La de ventas trae además,
+ *     desde la 0215 (backend-supabase#331), las cifras de casas del período (visitas, casas, % de rechazo, % de «no contesta» y
+ *     bonificables): como no se arman sumando días, para semanas y meses se pide también por semana o por mes.
  *   · `zonas_por_colportor()` (0047/0062): quienes están inscriptos aunque todavía no tengan horas.
  *   · `ciudades_de_campania()` (0066): el departamento de cada ciudad.
  *
@@ -21,6 +31,11 @@ export const NOMBRE_SIN_ZONA = "Sin zona asignada";
 export const TOPE_FILAS = 1000;
 /** Lo más largo que acepta la RPC por pedido (`22023` si se pasa). */
 export const TOPE_DIAS = 366;
+/**
+ * Lo más largo que se pide por semana o por mes: la RPC sube el rango a períodos completos (hasta 12 días más por semana, 60 por
+ * mes), y con eso no puede pasar de `TOPE_DIAS`.
+ */
+export const TOPE_DIAS_POR_PERIODOS = 300;
 /** Días de trabajo (lunes a sábado) seguidos sin horas a partir de los cuales se avisa «sin datos desde». */
 export const DIAS_SIN_DATOS = 2;
 
@@ -82,6 +97,15 @@ function cadenaONula(rpc: string, fila: Objeto, campo: string): string | null {
   const valor = fila[campo];
   if (valor === null || valor === undefined) return null;
   if (typeof valor !== "string") throw new RespuestaInesperada(rpc, `\`${campo}\` no es un texto ni null`);
+  return valor;
+}
+
+function numeroONulo(rpc: string, fila: Objeto, campo: string): number | null {
+  const valor = fila[campo];
+  if (valor === null || valor === undefined) return null;
+  if (typeof valor !== "number" || !Number.isFinite(valor)) {
+    throw new RespuestaInesperada(rpc, `\`${campo}\` no es un número ni null`);
+  }
   return valor;
 }
 
@@ -156,6 +180,70 @@ async function leerPorDia(
   return partir();
 }
 
+/** Dónde se parte un rango pedido por semana o por mes sin cortar un período: el inicio del período del medio (o el siguiente). */
+function cortarEnPeriodo(desde: Fecha, hasta: Fecha, granularidad: "semana" | "mes"): Fecha | null {
+  const medio = sumarDias(desde, Math.floor((diasEntre(desde, hasta) + 1) / 2));
+  const inicioDelMedio = granularidad === "semana" ? lunesDe(medio) : primerDiaDelMes(medio);
+  if (inicioDelMedio > desde) return inicioDelMedio;
+  const siguiente = granularidad === "semana" ? sumarDias(lunesDe(desde), 7) : primerDiaDelMesSiguiente(desde);
+  return siguiente <= hasta ? siguiente : null;
+}
+
+/**
+ * Las filas de `ventas_por_ciudad_y_colportor` por semana o por mes entre `desde` y `hasta`, partiendo el pedido en el inicio de
+ * un período (así la RPC, que sube cada tramo a períodos completos, no repite ninguno) mientras el rango sea muy largo o la
+ * respuesta pueda estar cortada. Un solo período con `TOPE_FILAS` filas o más no se puede partir: sale como error.
+ */
+async function leerPorPeriodo(
+  llamar: LlamarRpc,
+  rpc: string,
+  campaniaId: string,
+  desde: Fecha,
+  hasta: Fecha,
+  granularidad: "semana" | "mes",
+): Promise<Objeto[]> {
+  const partir = async (): Promise<Objeto[]> => {
+    const corte = cortarEnPeriodo(desde, hasta, granularidad);
+    if (corte === null) {
+      throw new RespuestaInesperada(
+        rpc,
+        `el período que empieza el ${desde} trae ${TOPE_FILAS} filas o más y la respuesta puede estar cortada`,
+      );
+    }
+    const [primera, segunda] = await Promise.all([
+      leerPorPeriodo(llamar, rpc, campaniaId, desde, sumarDias(corte, -1), granularidad),
+      leerPorPeriodo(llamar, rpc, campaniaId, corte, hasta, granularidad),
+    ]);
+    return [...primera, ...segunda];
+  };
+
+  if (diasEntre(desde, hasta) + 1 > TOPE_DIAS_POR_PERIODOS) return partir();
+
+  const leidas = filas(
+    rpc,
+    await llamar(rpc, {
+      p_campania_id: campaniaId,
+      p_desde: desde,
+      p_hasta: hasta,
+      p_agrupar: granularidad,
+      p_ciudad_id: null,
+      p_colportor_ids: null,
+    }),
+  );
+  return leidas.length < TOPE_FILAS ? leidas : partir();
+}
+
+/** Las cifras de casas de una fila de `ventas_por_ciudad_y_colportor` (0215). */
+function cifrasDeVisitasDeLaFila(rpc: string, fila: Objeto): CifrasDeVisitas {
+  return {
+    visitas: numero(rpc, fila, "visitas"),
+    casas: numero(rpc, fila, "casas"),
+    porcentajeRechazo: numeroONulo(rpc, fila, "porcentajeRechazo"),
+    porcentajeNoContesta: numeroONulo(rpc, fila, "porcentajeNoContesta"),
+    bonificables: numero(rpc, fila, "bonificables"),
+  };
+}
+
 interface ColportorAcumulado {
   id: string;
   nombre: string;
@@ -163,6 +251,8 @@ interface ColportorAcumulado {
   nombreSolo: string;
   horasPorDia: Record<Fecha, number>;
   ventasPorDia: Record<Fecha, VentasDelDia>;
+  visitasPorPeriodo: Record<Fecha, CifrasDeVisitas>;
+  visitasPorDia: Record<Fecha, { visitas: number; bonificables: number }>;
 }
 
 interface CiudadAcumulada {
@@ -235,6 +325,9 @@ export async function elegirCampania(
  *   · La ciudad es la de la zona **actual** del colportor; quienes no tienen zona van una sola vez en «Sin zona
  *     asignada», al final.
  *   · Quienes están inscriptos y todavía no tienen horas figuran igual (con guion), por `zonas_por_colportor()`.
+ *   · Las cifras de casas (0215) salen del período que se muestra: con «Días», de las mismas filas por día; con «Semanas» o
+ *     «Meses», de una lectura más, por semana o por mes, porque una casa que se visita dos días de la semana cuenta una vez y el
+ *     porcentaje sale de su última visita de la semana: no se arman sumando días.
  *
  * Devuelve `null` si no hay una campaña que consultar: ninguna, una que todavía no empezó, o una que se terminó o se
  * dio de baja mientras se leía (`CZ001`, `CZ011`).
@@ -243,6 +336,7 @@ export async function leerDatos(
   llamar: LlamarRpc,
   campaniaPedida: string | null,
   hoy: Fecha,
+  granularidad: Granularidad = "dia",
 ): Promise<DatosDelReporte | null> {
   const campania = await elegirCampania(llamar, campaniaPedida);
   if (!campania) return null;
@@ -252,12 +346,22 @@ export async function leerDatos(
 
   let filasDeHoras: Objeto[];
   let filasDeVentas: Objeto[];
+  let filasDePeriodos: Objeto[];
   let inscriptos: unknown;
   let departamentoDe: Map<string, string | null>;
   try {
-    [filasDeHoras, filasDeVentas, inscriptos, departamentoDe] = await Promise.all([
+    [filasDeHoras, filasDeVentas, filasDePeriodos, inscriptos, departamentoDe] = await Promise.all([
       leerPorDia(llamar, "horas_por_ciudad_y_colportor", campania.id, campania.fechaInicio, hasta),
       leerPorDia(llamar, "ventas_por_ciudad_y_colportor", campania.id, campania.fechaInicio, hasta),
+      // Las cifras de casas de cada semana o mes (con «Días» salen de las filas por día de arriba).
+      granularidad === "dia" ? Promise.resolve([]) : leerPorPeriodo(
+        llamar,
+        "ventas_por_ciudad_y_colportor",
+        campania.id,
+        campania.fechaInicio,
+        hasta,
+        granularidad,
+      ),
       llamar("zonas_por_colportor", { p_campania_id: campania.id }),
       departamentos(llamar, campania.id),
     ]);
@@ -298,6 +402,8 @@ export async function leerDatos(
         nombreSolo: nombre,
         horasPorDia: {},
         ventasPorDia: {},
+        visitasPorPeriodo: {},
+        visitasPorDia: {},
       };
       ciudad.colportores.set(colportorId, acumulado);
       todos.set(colportorId, acumulado);
@@ -322,6 +428,13 @@ export async function leerDatos(
     const rpc = "ventas_por_ciudad_y_colportor";
     const acumulado = colportorDe(rpc, grupoDe(rpc, fila), fila);
     const fecha = dia(rpc, fila, "periodo_inicio");
+    const delDia = cifrasDeVisitasDeLaFila(rpc, fila);
+    if (granularidad === "dia") acumulado.visitasPorPeriodo[fecha] = delDia;
+    // Lo que se suma por día queda aparte: el mes en curso se compara con el anterior «a la misma fecha».
+    acumulado.visitasPorDia[fecha] = {
+      visitas: (acumulado.visitasPorDia[fecha]?.visitas ?? 0) + delDia.visitas,
+      bonificables: (acumulado.visitasPorDia[fecha]?.bonificables ?? 0) + delDia.bonificables,
+    };
     const ventas = numero(rpc, fila, "ventas");
     const presentaciones = numero(rpc, fila, "presentaciones");
     const monto = numero(rpc, fila, "monto_total") / 100;
@@ -334,6 +447,12 @@ export async function leerDatos(
       presentaciones: (previo?.presentaciones ?? 0) + presentaciones,
       monto: Math.round(((previo?.monto ?? 0) + monto) * 100) / 100,
     };
+  }
+
+  for (const fila of filasDePeriodos) {
+    const rpc = "ventas_por_ciudad_y_colportor";
+    const acumulado = colportorDe(rpc, grupoDe(rpc, fila), fila);
+    acumulado.visitasPorPeriodo[dia(rpc, fila, "periodo_inicio")] = cifrasDeVisitasDeLaFila(rpc, fila);
   }
 
   // Un colportor que trabajó un día y no vendió nada tiene 0 ventas ese día, no «sin datos».
@@ -361,6 +480,8 @@ export async function leerDatos(
         nombre: a.nombre,
         horasPorDia: a.horasPorDia,
         ventasPorDia: a.ventasPorDia,
+        visitasPorPeriodo: a.visitasPorPeriodo,
+        visitasPorDia: a.visitasPorDia,
         sinDatosDesde: sinDatosDesde(a.horasPorDia, hoy, hasta),
       })),
   });

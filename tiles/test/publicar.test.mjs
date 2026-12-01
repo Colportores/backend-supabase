@@ -10,6 +10,7 @@ import { fileURLToPath } from 'node:url';
 import { ciudadesPublicables } from '../src/ambito.mjs';
 import { validar } from '../src/catalogo.mjs';
 import { RAIZ_ASSETS } from '../src/lib-mapa.mjs';
+import { ampliarBbox } from '../src/margen.mjs';
 import { estiloDePrueba } from './ayudas.mjs';
 import {
   RUTA_CATALOGO,
@@ -26,6 +27,8 @@ import { clienteStorage } from '../src/storage.mjs';
 const AMBITO = '09990000-0000-7000-8003-000000000001';
 const ESTILO_V = 'e'.repeat(64);
 const MONTEVIDEO = { slug: 'montevideo', nombre: 'Montevideo', ciudad_id: AMBITO, bbox: [-56.433, -34.945, -55.948, -34.701] };
+// Lo que se le pide al recorte de Montevideo: su rectángulo con margen (margen.mjs). El tamaño falso se mide contra eso.
+const MONTEVIDEO_CORTADO = ampliarBbox(MONTEVIDEO.bbox);
 const sha = (buf) => createHash('sha256').update(buf).digest('hex');
 
 /**
@@ -69,7 +72,7 @@ function recorteFalso({ bytesPorZoom = { 15: 10_000, 14: 4_000 }, semilla = 'a' 
     llamadas,
     extraer: async ({ bbox, zoomMax, destino }) => {
       llamadas.push({ bbox, zoomMax });
-      const [o, s, e, n] = MONTEVIDEO.bbox;
+      const [o, s, e, n] = MONTEVIDEO_CORTADO;
       const fraccion = ((bbox[2] - bbox[0]) * (bbox[3] - bbox[1])) / ((e - o) * (n - s));
       const tamano = Math.round(bytesPorZoom[zoomMax] * fraccion);
       const contenido = Buffer.alloc(tamano, `${semilla}${zoomMax}${bbox.join()}`);

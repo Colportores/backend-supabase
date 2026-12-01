@@ -1,0 +1,391 @@
+name: Release
+
+# Releases y deploy de PRODUCCIÓN (proyecto Supabase tiybkoltyxqzjoxmkqtt). Todo el detalle en docs/releases.md.
+#
+# 1. release-please (job `release`): al terminar CI en verde sobre un push a `production`, mantiene abierto el
+#    «Release PR» (CHANGELOG.md + version.txt con la versión que sale de los Conventional Commits). Al mergear ese PR,
+#    la corrida siguiente crea el tag `vX.Y.Z` y el GitHub Release con las notas.
+# 2. deploy (job `deploy`): solo si ese mismo run creó un release, y sobre el commit exacto que CI probó. Muestra el
+#    plan (`db push --dry-run`), frena si hay migraciones destructivas sin aprobar, verifica que el destino sea el
+#    proyecto de producción, hace el RESPALDO cifrado a R2 (solo si hay migraciones; si falla, no se aplica nada) y
+#    recién ahí aplica las migraciones y publica las Edge Functions.
+# 3. etiquetar (job `etiquetar`): suma al Release el rango de migraciones que se aplicó.
+#
+# Por qué el deploy va en el mismo run y no en un workflow aparte con `on: release`: un release creado con el
+# GITHUB_TOKEN no dispara workflows, y el environment `production` solo acepta la rama `production` (un `release`
+# corre sobre el tag). Encadenado acá, el deploy corre en la rama `production` y espera a CI sin depender de eso.
+#
+# A mano (Actions → Release → Run workflow, sobre `production`): redesplegar un tag ya publicado. Por defecto es un
+# simulacro (`dry_run`): hace todo (link, plan, revisión de destructivas, secretos) salvo aplicar y publicar.
+#
+# Nunca: `db reset`, seeds, `supabase/ops/`, `--include-all`. scripts/check-deploy.sh (corre en CI) lo verifica.
+on:
+  workflow_run:
+    workflows: [CI]
+    branches: [production]
+    types: [completed]
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: Tag del release a desplegar (vX.Y.Z, ya publicado y en la historia de production)
+        required: true
+        type: string
+      dry_run:
+        description: Simulacro — todo menos aplicar migraciones y publicar funciones
+        required: true
+        type: boolean
+        default: true
+      aprobar_destructivas:
+        description: Aprobar las migraciones destructivas de este deploy (hacé antes el respaldo, docs/releases.md)
+        required: false
+        type: boolean
+        default: false
+      solo_funciones:
+        description: No tocar la base, solo publicar las Edge Functions del tag (p. ej. volver a un tag anterior)
+        required: false
+        type: boolean
+        default: false
+
+permissions: {}
+
+env:
+  # El único proyecto al que este workflow puede aplicar algo. Cambiarlo es un PR revisado, no una variable.
+  PROYECTO_PRODUCCION: tiybkoltyxqzjoxmkqtt
+  # La demo y staging: nunca son destino de este workflow.
+  PROYECTO_DEMO: ohdsavwpasfpapbyutrv
+
+jobs:
+  release:
+    name: release-please (production)
+    # Solo pushes a `production` de este mismo repo con CI verde: nunca un PR (y menos de un fork).
+    if: >-
+      github.event_name == 'workflow_run' &&
+      github.event.workflow_run.conclusion == 'success' &&
+      github.event.workflow_run.event == 'push' &&
+      github.event.workflow_run.head_branch == 'production' &&
+      github.event.workflow_run.head_repository.full_name == github.repository
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    concurrency:
+      group: release-please-production
+      cancel-in-progress: false
+    permissions:
+      contents: write
+      pull-requests: write
+      issues: write
+    outputs:
+      release_created: ${{ steps.rp.outputs.release_created }}
+      tag_name: ${{ steps.rp.outputs.tag_name }}
+      sha: ${{ steps.rp.outputs.sha }}
+    steps:
+      # Con el GITHUB_TOKEN (decisión de Cristian del 30/11, P1 de los pendientes de releases): el repo deja que Actions
+      # abra PRs y el ruleset «nomenclatura de ramas» excluye `refs/heads/release-please--**`. El Release PR que abre
+      # este token no dispara CI, y no hace falta: el ruleset de `production` no exige checks y el CI corre igual sobre el
+      # push del merge, antes del release (docs/releases.md § «El Release PR»).
+      - name: release-please
+        id: rp
+        uses: googleapis/release-please-action@45996ed1f6d02564a971a2fa1b5860e934307cf7 # v5.0.0
+        with:
+          token: ${{ github.token }}
+          target-branch: production
+          config-file: release-please-config.json
+          manifest-file: .release-please-manifest.json
+
+  deploy:
+    name: deploy a producción (${{ needs.release.outputs.tag_name || inputs.tag }})
+    needs: release
+    if: >-
+      !cancelled() && (
+        (github.event_name == 'workflow_run' && needs.release.result == 'success' && needs.release.outputs.release_created == 'true') ||
+        (github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/production')
+      )
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    environment:
+      name: production
+      url: https://supabase.com/dashboard/project/tiybkoltyxqzjoxmkqtt
+    concurrency:
+      group: deploy-production
+      cancel-in-progress: false
+    permissions:
+      contents: read
+      actions: read
+    outputs:
+      tag: ${{ steps.que.outputs.tag }}
+      rango: ${{ steps.plan.outputs.rango }}
+      pendientes: ${{ steps.plan.outputs.pendientes }}
+      aplicado: ${{ steps.aplicar.outputs.aplicado }}
+      respaldo: ${{ steps.respaldo.outputs.prefijo }}
+    env:
+      DRY_RUN: ${{ github.event_name == 'workflow_dispatch' && inputs.dry_run && 'true' || 'false' }}
+      SOLO_FUNCIONES: ${{ github.event_name == 'workflow_dispatch' && inputs.solo_funciones && 'true' || 'false' }}
+      APROBAR_DESTRUCTIVAS: ${{ github.event_name == 'workflow_dispatch' && inputs.aprobar_destructivas && 'true' || 'false' }}
+    steps:
+      # Qué commit se despliega y que CI lo haya probado en verde. Por release-please: el commit del release tiene que
+      # ser el mismo que CI acaba de probar. A mano: el tag tiene que estar en la historia de `production` y tener un CI
+      # verde de push.
+      - name: Qué se despliega
+        id: que
+        env:
+          GH_TOKEN: ${{ github.token }}
+          EVENTO: ${{ github.event_name }}
+          TAG_RELEASE: ${{ needs.release.outputs.tag_name }}
+          SHA_RELEASE: ${{ needs.release.outputs.sha }}
+          SHA_CI: ${{ github.event.workflow_run.head_sha }}
+          TAG_MANUAL: ${{ inputs.tag }}
+        run: |
+          set -euo pipefail
+          if [ "$EVENTO" = "workflow_run" ]; then
+            tag="$TAG_RELEASE"; sha="$SHA_RELEASE"
+            if [ -z "$sha" ] || [ "$sha" != "$SHA_CI" ]; then
+              echo "::error::El release ${tag} apunta a ${sha:-?} pero CI probó ${SHA_CI}. No se despliega un commit sin su CI: redesplegá a mano con tag=${tag} cuando su CI esté verde."
+              exit 1
+            fi
+          else
+            tag="$TAG_MANUAL"
+            if ! [[ "$tag" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
+              echo "::error::El tag tiene que ser vX.Y.Z (recibí «${tag}»)."; exit 1
+            fi
+            sha="$(gh api "repos/${GITHUB_REPOSITORY}/commits/${tag}" --jq .sha)" || { echo "::error::No existe el tag ${tag}."; exit 1; }
+            estado="$(gh api "repos/${GITHUB_REPOSITORY}/compare/${sha}...production" --jq .status)"
+            if [ "$estado" != "ahead" ] && [ "$estado" != "identical" ]; then
+              echo "::error::${tag} (${sha}) no está en la historia de production (${estado}): solo se despliega lo que pasó por production."; exit 1
+            fi
+            verdes="$(gh run list --repo "$GITHUB_REPOSITORY" --workflow CI --commit "$sha" --json conclusion,event \
+              --jq '[.[] | select(.conclusion == "success" and .event == "push")] | length')"
+            if [ "${verdes:-0}" -lt 1 ]; then
+              echo "::error::${tag} (${sha}) no tiene un CI verde de push: no se despliega."; exit 1
+            fi
+          fi
+          echo "tag=$tag" >> "$GITHUB_OUTPUT"
+          echo "sha=$sha" >> "$GITHUB_OUTPUT"
+          {
+            echo "## Deploy a producción: ${tag}"
+            echo
+            echo "- Commit: \`${sha}\`"
+            echo "- Simulacro: ${DRY_RUN} · solo funciones: ${SOLO_FUNCIONES} · destructivas aprobadas a mano: ${APROBAR_DESTRUCTIVAS}"
+          } >> "$GITHUB_STEP_SUMMARY"
+
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          ref: ${{ steps.que.outputs.sha }}
+          persist-credentials: false
+
+      # Antes de cualquier llamada al CLI: que estén los tres secretos y que el destino sea producción.
+      - name: Secretos y destino
+        env:
+          SUPABASE_ACCESS_TOKEN: ${{ secrets.SUPABASE_ACCESS_TOKEN }}
+          SUPABASE_DB_PASSWORD: ${{ secrets.SUPABASE_DB_PASSWORD }}
+          SUPABASE_PROJECT_ID: ${{ secrets.SUPABASE_PROJECT_ID }}
+        run: |
+          set -euo pipefail
+          faltan=()
+          [ -n "${SUPABASE_ACCESS_TOKEN:-}" ] || faltan+=(SUPABASE_ACCESS_TOKEN)
+          [ -n "${SUPABASE_DB_PASSWORD:-}" ] || faltan+=(SUPABASE_DB_PASSWORD)
+          [ -n "${SUPABASE_PROJECT_ID:-}" ] || faltan+=(SUPABASE_PROJECT_ID)
+          if [ ${#faltan[@]} -gt 0 ]; then
+            echo "::error::Faltan secretos en el environment production: ${faltan[*]}. Ver docs/releases.md § «Secretos y variables»."
+            exit 1
+          fi
+          if [ "$SUPABASE_PROJECT_ID" = "$PROYECTO_DEMO" ]; then
+            echo "::error::SUPABASE_PROJECT_ID del environment production es el proyecto de la DEMO. No se toca nada."; exit 1
+          fi
+          if [ "$SUPABASE_PROJECT_ID" != "$PROYECTO_PRODUCCION" ]; then
+            echo "::error::SUPABASE_PROJECT_ID del environment production no es el proyecto de producción (${PROYECTO_PRODUCCION}). No se toca nada."; exit 1
+          fi
+          echo "Secretos presentes y destino = ${PROYECTO_PRODUCCION}."
+
+      # El respaldo cifrado a R2 (scripts/respaldo-produccion.sh): se valida al INICIO, antes de tocar el CLI, que
+      # estén los cinco nombres y tengan forma (la clave de cifrado es la PÚBLICA de age, nunca la privada).
+      - name: Instalar age (cifrado del respaldo)
+        if: env.SOLO_FUNCIONES != 'true'
+        run: |
+          set -euo pipefail
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq age
+          age --version
+
+      - name: Variables del respaldo
+        if: env.SOLO_FUNCIONES != 'true'
+        env:
+          RESPALDO_R2_CUENTA: ${{ secrets.RESPALDO_R2_CUENTA }}
+          RESPALDO_R2_CLAVE_DE_ACCESO: ${{ secrets.RESPALDO_R2_CLAVE_DE_ACCESO }}
+          RESPALDO_R2_CLAVE_SECRETA: ${{ secrets.RESPALDO_R2_CLAVE_SECRETA }}
+          RESPALDO_R2_BUCKET: ${{ vars.RESPALDO_R2_BUCKET || secrets.RESPALDO_R2_BUCKET }}
+          RESPALDO_CLAVE_PUBLICA: ${{ vars.RESPALDO_CLAVE_PUBLICA || secrets.RESPALDO_CLAVE_PUBLICA }}
+        run: bash scripts/respaldo-produccion.sh validar
+
+      - uses: supabase/setup-cli@1dedf2c611547ede7232d26866dd3c56ab903bbb # v1.7.3
+        with:
+          version: 2.116.0
+
+      - name: Vincular el proyecto
+        env:
+          SUPABASE_ACCESS_TOKEN: ${{ secrets.SUPABASE_ACCESS_TOKEN }}
+          SUPABASE_DB_PASSWORD: ${{ secrets.SUPABASE_DB_PASSWORD }}
+        run: |
+          set -euo pipefail
+          supabase link --project-ref "$PROYECTO_PRODUCCION"
+          vinculado="$(cat supabase/.temp/project-ref 2>/dev/null || true)"
+          if [ "$vinculado" != "$PROYECTO_PRODUCCION" ]; then
+            echo "::error::El CLI quedó vinculado a «${vinculado}», no a ${PROYECTO_PRODUCCION}. No se toca nada."; exit 1
+          fi
+
+      # El plan, ANTES de aplicar nada: historial del destino y lo que `db push` aplicaría. Frena si el destino tiene
+      # migraciones que este commit no tiene o si alguna pendiente quedó antes de la última aplicada.
+      - name: Plan de migraciones
+        id: plan
+        if: env.SOLO_FUNCIONES != 'true'
+        env:
+          SUPABASE_ACCESS_TOKEN: ${{ secrets.SUPABASE_ACCESS_TOKEN }}
+          SUPABASE_DB_PASSWORD: ${{ secrets.SUPABASE_DB_PASSWORD }}
+        run: |
+          set -euo pipefail
+          supabase migration list --linked
+          supabase migration list --linked --output-format json > "$RUNNER_TEMP/lista.json"
+          supabase db push --linked --dry-run > "$RUNNER_TEMP/dry-run.txt" 2>&1 || true
+          echo "--- supabase db push --dry-run"
+          cat "$RUNNER_TEMP/dry-run.txt"
+          echo "---"
+          python3 -I scripts/deploy-plan-migraciones.py \
+            --lista "$RUNNER_TEMP/lista.json" --dry-run "$RUNNER_TEMP/dry-run.txt" \
+            --salida "$RUNNER_TEMP/pendientes.txt" --github-output "$GITHUB_OUTPUT"
+
+      - name: Migraciones que borran datos
+        if: env.SOLO_FUNCIONES != 'true' && steps.plan.outputs.pendientes != '0'
+        run: |
+          set -euo pipefail
+          args=(--resumen "$GITHUB_STEP_SUMMARY")
+          if [ "$APROBAR_DESTRUCTIVAS" = "true" ]; then args+=(--aprobar-todas); fi
+          mapfile -t pendientes < "$RUNNER_TEMP/pendientes.txt"
+          python3 -I scripts/deploy-revisar-migraciones.py "${args[@]}" "${pendientes[@]}"
+
+      # Respaldo cifrado de producción a un bucket privado de R2, ANTES de aplicar nada (docs/releases.md § «Respaldo»).
+      # Solo si hay migraciones pendientes: un release sin migraciones no vuelca nada. El volcado pasa por una tubería
+      # (supabase db dump → age → archivo cifrado): en claro no toca el disco, ni los logs, ni los artefactos. En un
+      # simulacro también corre (prueba la cadena entera; sube a una carpeta «-simulacro»). Si falla, el paso de abajo
+      # no corre: sin respaldo no hay migraciones.
+      - name: Respaldo cifrado a R2
+        id: respaldo
+        if: env.SOLO_FUNCIONES != 'true' && steps.plan.outputs.pendientes != '0'
+        env:
+          SUPABASE_ACCESS_TOKEN: ${{ secrets.SUPABASE_ACCESS_TOKEN }}
+          SUPABASE_DB_PASSWORD: ${{ secrets.SUPABASE_DB_PASSWORD }}
+          RESPALDO_R2_CUENTA: ${{ secrets.RESPALDO_R2_CUENTA }}
+          RESPALDO_R2_CLAVE_DE_ACCESO: ${{ secrets.RESPALDO_R2_CLAVE_DE_ACCESO }}
+          RESPALDO_R2_CLAVE_SECRETA: ${{ secrets.RESPALDO_R2_CLAVE_SECRETA }}
+          RESPALDO_R2_BUCKET: ${{ vars.RESPALDO_R2_BUCKET || secrets.RESPALDO_R2_BUCKET }}
+          RESPALDO_CLAVE_PUBLICA: ${{ vars.RESPALDO_CLAVE_PUBLICA || secrets.RESPALDO_CLAVE_PUBLICA }}
+          TAG: ${{ steps.que.outputs.tag }}
+          SHA: ${{ steps.que.outputs.sha }}
+          SIMULACRO: ${{ env.DRY_RUN }}
+          HISTORIAL_JSON: ${{ runner.temp }}/lista.json
+        run: bash scripts/respaldo-produccion.sh hacer
+
+      - name: Aplicar migraciones
+        id: aplicar
+        if: >-
+          env.SOLO_FUNCIONES != 'true' && env.DRY_RUN != 'true' && steps.plan.outputs.pendientes != '0' &&
+          steps.respaldo.outputs.hecho == 'true'
+        env:
+          SUPABASE_ACCESS_TOKEN: ${{ secrets.SUPABASE_ACCESS_TOKEN }}
+          SUPABASE_DB_PASSWORD: ${{ secrets.SUPABASE_DB_PASSWORD }}
+        run: |
+          set -euo pipefail
+          # Sin --include-all ni --include-seed ni --include-roles; --skip-vault: este paso solo aplica migraciones.
+          supabase db push --linked --yes --skip-vault
+          supabase migration list --linked
+          supabase db push --linked --dry-run > "$RUNNER_TEMP/despues.txt" 2>&1 || true
+          if ! grep -qi "up to date" "$RUNNER_TEMP/despues.txt"; then
+            cat "$RUNNER_TEMP/despues.txt"
+            echo "::error::Después del push el destino todavía tiene migraciones pendientes."; exit 1
+          fi
+          echo "aplicado=true" >> "$GITHUB_OUTPUT"
+
+      # Después de las migraciones: una función puede llamar a una RPC que la migración recién creó. `--use-api`
+      # empaqueta del lado de Supabase (sin Docker). Sin `--prune`: una función que está en el proyecto y no en el repo
+      # no se borra sola.
+      - name: Publicar las Edge Functions
+        if: env.DRY_RUN != 'true'
+        env:
+          SUPABASE_ACCESS_TOKEN: ${{ secrets.SUPABASE_ACCESS_TOKEN }}
+        run: supabase functions deploy --use-api --yes --project-ref "$PROYECTO_PRODUCCION"
+
+      # Los secretos de cada función no viajan en el deploy (se cargan una vez, README de cada función): acá solo se
+      # avisa cuáles faltan, por NOMBRE. Sin ellos la función contesta 503 y nada más se rompe.
+      - name: Secretos de las funciones (solo nombres)
+        env:
+          SUPABASE_ACCESS_TOKEN: ${{ secrets.SUPABASE_ACCESS_TOKEN }}
+        run: |
+          set -uo pipefail
+          esperados=(R2_CUENTA R2_CLAVE_DE_ACCESO R2_CLAVE_SECRETA R2_BUCKET PUSH_CLAVE FCM_CUENTA_DE_SERVICIO)
+          # Del JSON se toma solo cada `name` (el CLI trae además un digest; no se imprime nada más).
+          if ! nombres="$(supabase secrets list --project-ref "$PROYECTO_PRODUCCION" --output-format json 2>/dev/null \
+            | python3 -I -c '
+          import json, sys
+          t = sys.stdin.read()
+          d = json.loads(t[min([p for p in (t.find("{"), t.find("[")) if p >= 0] or [0]):])
+          def nombres(x):
+              if isinstance(x, dict):
+                  if isinstance(x.get("name"), str):
+                      yield x["name"]
+                  else:
+                      for v in x.values():
+                          yield from nombres(v)
+              elif isinstance(x, list):
+                  for v in x:
+                      yield from nombres(v)
+          print("\n".join(nombres(d)))
+          ')"; then
+            echo "::warning::No pude listar los secretos de las funciones; revisalos a mano (docs/releases.md)."
+            exit 0
+          fi
+          for n in "${esperados[@]}"; do
+            grep -qx "$n" <<< "$nombres" || echo "::warning::Falta el secreto de función ${n} en producción (supabase secrets set; README de la función)."
+          done
+
+  # También cuando el deploy falla o se cancela: si `db push` aplicó una parte, el Release tiene que decirlo (el
+  # redeploy a mano solo ve lo que falta).
+  etiquetar:
+    name: etiquetar el release
+    needs: deploy
+    if: always() && needs.deploy.outputs.tag != '' && (github.event_name == 'workflow_run' || !inputs.dry_run)
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: write
+    steps:
+      - name: Sumar el despliegue a las notas del release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ needs.deploy.outputs.tag }}
+          RESULTADO: ${{ needs.deploy.result }}
+          APLICADO: ${{ needs.deploy.outputs.aplicado }}
+          RANGO: ${{ needs.deploy.outputs.rango || 'ninguna (solo funciones, o el deploy cortó antes del plan)' }}
+          RESPALDO: ${{ needs.deploy.outputs.respaldo || 'ninguno (sin migraciones que aplicar, o el deploy cortó antes del respaldo)' }}
+          CORRIDA: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+        run: |
+          set -euo pipefail
+          gh release view "$TAG" --repo "$GITHUB_REPOSITORY" --json body --jq .body > notas.md
+          {
+            echo
+            if [ "$RESULTADO" = "success" ]; then
+              echo "### Despliegue en producción ($(date -u +%Y-%m-%dT%H:%MZ))"
+              echo
+              echo "- Migraciones aplicadas: ${RANGO}"
+              echo "- Respaldo previo (cifrado, en el bucket de respaldos): ${RESPALDO}"
+              echo "- Edge Functions publicadas: las de \`supabase/functions/\` del tag"
+            else
+              echo "### Despliegue en producción INCOMPLETO ($(date -u +%Y-%m-%dT%H:%MZ), resultado: ${RESULTADO})"
+              echo
+              echo "- Migraciones del plan: ${RANGO}"
+              echo "- Respaldo previo (cifrado, en el bucket de respaldos): ${RESPALDO}"
+              if [ "$APLICADO" = "true" ]; then
+                echo "- Las migraciones quedaron aplicadas y verificadas; falló un paso posterior (Edge Functions o secretos)."
+              else
+                echo "- Si cortó al aplicar, una parte puede haber quedado aplicada (cada migración va en su transacción): manda el historial del destino (\`supabase migration list\`). El redeploy a mano aplica solo lo que falta."
+              fi
+            fi
+            echo "- Corrida: ${CORRIDA}"
+          } >> notas.md
+          gh release edit "$TAG" --repo "$GITHUB_REPOSITORY" --notes-file notas.md
