@@ -191,6 +191,11 @@ jobs:
       - name: Contraseña mínima del servidor
         run: bash scripts/check-config.sh
 
+      # Lo que el deploy a producción nunca puede hacer (reset, seeds, ops, otro proyecto, acciones sin fijar) y las
+      # pruebas del plan de migraciones y del freno de destructivas (docs/releases.md). Python del runner, sin Docker.
+      - name: Controles del deploy de producción
+        run: bash scripts/check-deploy.sh
+
       # La imagen de la DB sale de la caché que dejó el job `imagenes`; si falta, se baja por digest de
       # ghcr.io y, si ghcr.io no contesta (`toomanyrequests`: límite global por IP, aun con login, en
       # ráfagas), de ECR Public y de Docker Hub, que tienen el mismo digest (scripts/ci-imagenes.txt).

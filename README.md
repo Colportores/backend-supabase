@@ -77,7 +77,8 @@ supabase/
 └── functions/         ← Edge Functions Deno: `informe-reportes` (el «Informe PDF» de Reportes) `foto-ticket` (enlaces firmados de R2 para la foto del ticket) y `push-fcm` (manda por FCM los avisos de la cola `push.evento`), cada una con su README
 tiles/                 ← mapas propios: publicador del bucket `mapas` (PMTiles, estilo, catálogo), Node 22; ver docs/mapas-tiles.md
 docs/                  ← documentación propia de este repo (ver docs-organizacion/convenciones-desarrollo.md §1.1)
-scripts/               ← db-migrate / db-test / db-test-migracion / db-lint / db-reset / db-seed / db-bench / db-importar-calles
+scripts/               ← db-migrate / db-test / db-test-migracion / db-lint / db-reset / db-seed / db-bench / db-importar-calles;
+                         deploy-plan-migraciones.py / deploy-revisar-migraciones.py (+ deploy_test.py, check-deploy.sh): release.yml
 ```
 
 `0004_sync_delta_test.sql`, `0011_zonas_mapa_sync_test.sql` y `0014_alcance_del_pull_test.sql` son los únicos que **no** envuelven todo en una transacción: el delta sirve solo lo que está por debajo del horizonte de la transacción actual, así que un `begin` no puede entregar lo que él mismo escribió. Limpian sus filas al final.
@@ -90,15 +91,17 @@ scripts/               ← db-migrate / db-test / db-test-migracion / db-lint / 
 
 - `ci.yml` (PR y push a `develop`/`staging`/`production`): levanta el mismo `compose.dev.yml`, aplica todas las migraciones sobre una base vacía, corre pgTAP, el test de concurrencia y `supabase db lint`, y al final prueba las migraciones que mueven datos con `db-test-migracion.sh`. Antes de levantar nada corre dos controles sin Docker: `check-sql-layout.sh` (todo el SQL vive en `supabase/`) y `check-config.sh` (`minimum_password_length` del `config.toml` no baja del de la app).
 - `tiles.yml` (a mano, `workflow_dispatch`, y cada hora para los mapas de las zonas, solo en los environments con su variable `MAPAS_ZONAS_<ENV>` en `true`): publica los mapas propios (PMTiles de OpenStreetMap, estilo y catálogo; las ciudades salen de `public.ciudad`) en el bucket público `mapas` del environment y lo verifica. No lleva secretos nuevos. [`docs/mapas-tiles.md`](./docs/mapas-tiles.md). El job **tiles** de `ci.yml` corre las pruebas del publicador (`npm ci && npm test` en `tiles/`) y el job **funciones**, las de las Edge Functions del informe PDF, de la foto del ticket y de las push (`deno task check && deno task test` en `supabase/functions/informe-reportes/`, `supabase/functions/foto-ticket/` y `supabase/functions/push-fcm/`, sin Docker).
-- `deploy.yml`: `supabase link` + `supabase db push` contra el proyecto Supabase del *environment* y, después, `supabase functions deploy --use-api --yes`: publica **todas** las Edge Functions de `supabase/functions/` (hoy `informe-reportes`, `foto-ticket` y `push-fcm`) en el mismo environment (develop, staging o production), con la misma `SUPABASE_ACCESS_TOKEN` y con el `verify_jwt` y el import map de cada una en `supabase/config.toml` (backend-supabase#203). `--use-api` empaqueta del lado de Supabase, sin Docker en el runner; no lleva `--prune`, así que una función que existe en el proyecto y no en el repo no se borra sola. **Los secretos de cada función no viajan**: se cargan una vez por environment con `supabase secrets set` (README de cada función). **Se dispara al terminar CI en verde sobre el mismo commit**, nunca en paralelo: una migración que rompe pgTAP no llega a la base real.
+- **`release.yml` — producción, solo por release** ([`docs/releases.md`](./docs/releases.md)): release-please sobre `production` mantiene el Release PR (CHANGELOG + versión SemVer calculada desde los Conventional Commits); al mergearlo crea el tag `vX.Y.Z` y el GitHub Release, y en el mismo run despliega al proyecto `tiybkoltyxqzjoxmkqtt` con revisor requerido: plan (`db push --dry-run`), freno de las migraciones que borran datos sin aprobar, verificación del proyecto destino, `db push`, Edge Functions y el rango de migraciones aplicadas en las notas del release. Nunca reset, seeds ni `supabase/ops/`. `scripts/check-deploy.sh` (en CI) verifica esas reglas y prueba los scripts del plan.
+- `pr-titulo.yml`: el título de cada PR tiene que ser un Conventional Commit (con squash es el commit que lee release-please).
+- `deploy.yml` (**solo develop y staging**; producción es `release.yml`): `supabase link` + `supabase db push` contra el proyecto Supabase del *environment* y, después, `supabase functions deploy --use-api --yes`: publica **todas** las Edge Functions de `supabase/functions/` (hoy `informe-reportes`, `foto-ticket` y `push-fcm`) en el mismo environment (develop o staging), con la misma `SUPABASE_ACCESS_TOKEN` y con el `verify_jwt` y el import map de cada una en `supabase/config.toml` (backend-supabase#203). `--use-api` empaqueta del lado de Supabase, sin Docker en el runner; no lleva `--prune`, así que una función que existe en el proyecto y no en el repo no se borra sola. **Los secretos de cada función no viajan**: se cargan una vez por environment con `supabase secrets set` (README de cada función). **Se dispara al terminar CI en verde sobre un push al mismo commit** (nunca por el CI de un PR), nunca en paralelo: una migración que rompe pgTAP no llega a la base real. Si el environment apunta al proyecto de producción, se frena.
 
 ### Cuándo aplica cada rama
 
 | rama | aplica | condición |
 |---|---|---|
 | `develop` | environment `develop` | solo si la variable de repo **`DEPLOY_DEVELOP`** vale `true` |
-| `staging` | environment `staging` | siempre, con CI verde |
-| `production` | environment `production` | siempre, con CI verde |
+| `staging` | environment `staging` | **solo a mano** (`workflow_dispatch` sobre `staging`); un push no dispara nada (decisión del 30/11: staging es el seguimiento de los evaluadores y sus migraciones se aplican a mano) |
+| `production` | environment `production` | **solo al publicar un release** (`release.yml`, con aprobación), no en cada push |
 
 El auto-deploy de `develop` va detrás de una bandera y no de un cambio de workflow: durante la fase de desarrollo conviene que cada merge deje el proyecto cloud al día, y eso deja de ser aceptable en cuanto arranque el piloto. Apagarlo es cambiar una variable:
 
@@ -106,7 +109,7 @@ El auto-deploy de `develop` va detrás de una bandera y no de un cambio de workf
 gh variable set DEPLOY_DEVELOP --repo Colportores/backend-supabase --body false
 ```
 
-También se puede disparar a mano contra cualquier environment desde la pestaña Actions (`workflow_dispatch`), o con `gh workflow run deploy.yml -f environment=develop`.
+También se puede disparar a mano contra develop o staging desde la pestaña Actions (`workflow_dispatch`), sobre la rama del mismo nombre, o con `gh workflow run deploy.yml --ref develop -f environment=develop`. Producción se redespliega con *Run workflow* de **Release** (`docs/releases.md` § «Disparo manual»).
 
 **`supabase/config.toml` no viaja con `db push`.** Vale para el Supabase local y para CI; el proyecto hosteado se configura aparte, con `supabase config push` o desde el panel. Pendiente de despliegue en cada environment (backend-supabase#59): `minimum_password_length = 8` (Authentication, política de contraseñas), el mismo mínimo que la app, para que el servidor no acepte una contraseña que la app rechaza. `password_requirements` queda vacío a propósito: la mayúscula (cualquier letra mayúscula Unicode, con tilde o Ñ) la valida la app.
 
