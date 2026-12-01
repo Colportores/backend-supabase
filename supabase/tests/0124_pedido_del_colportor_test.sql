@@ -197,8 +197,9 @@ select is(
 select is(
   (select array_agg(p.policyname || ' ' || p.cmd || ' {' || array_to_string(p.roles, ',') || '}' order by p.policyname)
      from pg_policies p where p.schemaname = 'public' and p.tablename = 'pedido_item'),
-  array['pedido_item_insert_propio INSERT {authenticated}', 'pedido_item_select SELECT {authenticated}'],
-  'pedido_item: lectura (0067) y alta de la dueña; ni UPDATE ni DELETE');
+  array['pedido_item_insert_propio INSERT {authenticated}', 'pedido_item_select SELECT {authenticated}',
+        'pedido_item_update_propio UPDATE {authenticated}'],
+  'pedido_item: lectura (0067), alta de la dueña y, desde 0216, lo recibido de la línea; sin DELETE');
 select table_privs_are('public', 'pedido_item', 'anon', array[]::text[], 'anon no tiene nada en pedido_item');
 select table_privs_are('public', 'pedido_casa_editora', 'anon', array[]::text[], 'ni en pedido_casa_editora');
 select is((select string_agg(privilege_type, ',' order by privilege_type)
@@ -208,18 +209,22 @@ select is((select string_agg(privilege_type, ',' order by privilege_type)
 select is((select string_agg(column_name, ',' order by column_name) from information_schema.column_privileges
             where table_schema = 'public' and table_name = 'pedido_casa_editora' and grantee = 'authenticated'
               and privilege_type = 'INSERT'),
-          'created_at,deleted_at,estado,id', 'el teléfono inserta del pedido solo id, estado, created_at y deleted_at');
+          'created_at,deleted_at,estado,id,recibido_en',
+          'el teléfono inserta del pedido solo id, estado, created_at y deleted_at (y recibido_en, que el alta ignora: 0216)');
 select is((select string_agg(column_name, ',' order by column_name) from information_schema.column_privileges
             where table_schema = 'public' and table_name = 'pedido_casa_editora' and grantee = 'authenticated'
               and privilege_type = 'UPDATE'),
-          'created_at,deleted_at,estado,id', 'y cambia solo esas');
+          'created_at,deleted_at,estado,id,recibido_en', 'y cambia solo esas (y la hora de recepción al confirmar: 0216)');
 select is((select string_agg(column_name, ',' order by column_name) from information_schema.column_privileges
             where table_schema = 'public' and table_name = 'pedido_item' and grantee = 'authenticated'
               and privilege_type = 'INSERT'),
-          'cantidad,created_at,deleted_at,id,pedido_id,producto_id', 'de la línea: id, pedido, producto, cantidad');
-select is((select count(*)::int from information_schema.column_privileges
+          'cantidad,cantidad_recibida,created_at,deleted_at,id,pedido_id,producto_id',
+          'de la línea: id, pedido, producto, cantidad (y cantidad_recibida, que el trigger deja en null: 0216)');
+select is((select string_agg(column_name, ',' order by column_name) from information_schema.column_privileges
             where table_schema = 'public' and table_name = 'pedido_item' and grantee = 'authenticated'
-              and privilege_type = 'UPDATE'), 0, 'y de la línea no cambia nada');
+              and privilege_type = 'UPDATE'),
+          'cantidad,cantidad_recibida,created_at,deleted_at,id,pedido_id,producto_id',
+          'y de la línea cambia solo lo recibido (el trigger de 0216 frena el resto)');
 
 select results_eq(
   $$ select nombre, permite_push, columna_pk, columna_duenio, sigue_campanias
@@ -229,10 +234,11 @@ select results_eq(
   'las dos entidades: push y pull de las propias');
 select is((select array_agg(c order by c) from unnest(sync.columnas_escribibles('pedido_casa_editora')) c
             where c not in ('created_at', 'deleted_at')),
-          array['estado', 'id'], 'el teléfono escribe del pedido el id y el estado');
+          array['estado', 'id', 'recibido_en'], 'el teléfono escribe del pedido el id, el estado y (0216) la hora de recepción');
 select is((select array_agg(c order by c) from unnest(sync.columnas_escribibles('pedido_item')) c
             where c not in ('created_at', 'deleted_at')),
-          array['cantidad', 'id', 'pedido_id', 'producto_id'], 'de la línea, el pedido, el producto y la cantidad');
+          array['cantidad', 'cantidad_recibida', 'id', 'pedido_id', 'producto_id'],
+          'de la línea, el pedido, el producto, la cantidad y (0216) lo recibido');
 
 select is((select has_function_privilege('authenticated', 'public.situacion_para_pedido(jsonb)', 'execute')), true,
           'authenticated puede llamar a situacion_para_pedido');
@@ -394,7 +400,8 @@ select is(pg_temp.error_de($$ insert into public.pedido_item (id, pedido_id, pro
 select is(pg_temp.error_de($$ insert into public.pedido_item (id, pedido_id, producto_id, cantidad, cantidad_recibida)
                               values ('01920000-0000-7000-8000-0000000023e4', '01920000-0000-7000-8000-0000000023a1',
                                       '01920000-0000-7000-8000-0000000023d1', 1, 1) $$),
-          '42501 ', 'ni lo recibido');
+          '23505 pedido_item_pedido_producto_key',
+          'lo recibido ya no es un permiso negado (0216): se ignora, el trigger lo deja en null y llega a la restricción');
 select is(pg_temp.error_de($$ insert into public.pedido_item (id, pedido_id, producto_id, cantidad)
                               values ('01920000-0000-7000-8000-0000000023e4', '01920000-0000-7000-8000-0000000023a1',
                                       '01920000-0000-7000-8000-0000000023d1', 1) $$),
@@ -506,7 +513,7 @@ select is(pg_temp.error_de($$ update public.pedido_casa_editora set estado = 'AU
           '42501 ', 'b1 no se autoriza el pedido');
 select is(pg_temp.mensaje_de($$ update public.pedido_casa_editora set estado = 'AUTORIZADO'
                                where id = '01920000-0000-7000-8000-0000000023a1' $$),
-          'Desde el teléfono un pedido solo se puede cancelar.', 'con el aviso de qué hacer');
+          'Desde el teléfono un pedido solo se puede cancelar o confirmar como recibido.', 'con el aviso de qué hacer');
 select is(pg_temp.error_de($$ update public.pedido_casa_editora set monto_total = 1
                               where id = '01920000-0000-7000-8000-0000000023a1' $$),
           '42501 ', 'ni cambia el monto (permission denied)');
