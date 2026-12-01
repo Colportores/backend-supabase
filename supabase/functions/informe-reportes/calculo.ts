@@ -69,6 +69,11 @@ export interface ColportorDelReporte {
    * RPC (el día, el lunes o el día 1). Un período que no figura no tiene cifras de la RPC. Ausente en quien no las trae.
    */
   visitasPorPeriodo?: Readonly<Record<Fecha, CifrasDeVisitas>>;
+  /**
+   * Lo que sí se suma por día de las cifras de casas (visitas y bonificables), de las filas por día que siempre se leen: sirve
+   * para el tramo «a la misma fecha» del mes anterior, que la RPC por mes no tiene (devuelve meses enteros).
+   */
+  visitasPorDia?: Readonly<Record<Fecha, { visitas: number; bonificables: number }>>;
   /** Su último día con horas, solo si dejó de llegar información y hace falta avisarlo. */
   sinDatosDesde: Fecha | null;
 }
@@ -206,6 +211,8 @@ export interface Comparacion {
   /** Los días del período que se muestra y los del anterior (`null` si no existe): de ahí salen las cifras de casas. */
   diasActual: Fecha[];
   diasBase: Fecha[] | null;
+  /** La base es un tramo de un período (el mes anterior hasta el mismo día, con el mes en curso), no el período entero. */
+  baseParcial: boolean;
 }
 
 function esAyer(fecha: Fecha, hoy: Fecha): boolean {
@@ -233,6 +240,7 @@ export function compararCon(granularidad: Granularidad, agregar: Agregar, calend
       base: anterior === undefined ? null : agregar([anterior]),
       diasActual: [actual],
       diasBase: anterior === undefined ? null : [anterior],
+      baseParcial: false,
     };
   }
 
@@ -248,6 +256,7 @@ export function compararCon(granularidad: Granularidad, agregar: Agregar, calend
       base: anterior === undefined ? null : agregar(anterior.dias),
       diasActual: actual.dias,
       diasBase: anterior === undefined ? null : anterior.dias,
+      baseParcial: false,
     };
   }
 
@@ -268,6 +277,7 @@ export function compararCon(granularidad: Granularidad, agregar: Agregar, calend
     base: tieneAnterior ? agregar(diasBase) : null,
     diasActual,
     diasBase: tieneAnterior ? diasBase : null,
+    baseParcial: tieneAnterior && enCurso,
   };
 }
 
@@ -342,6 +352,29 @@ export function cifrasDeVisitasEn(
   if (fila && (trabajo || fila.visitas > 0 || fila.bonificables > 0)) return fila;
   if (trabajo) return { visitas: 0, casas: 0, porcentajeRechazo: null, porcentajeNoContesta: null, bonificables: 0 };
   return null;
+}
+
+/**
+ * Las cifras de casas de un tramo de días que no es un período entero (el mes anterior «a la misma fecha»): solo se pueden armar
+ * las que se suman por día (visitas y bonificables, de las filas por día); las casas y los porcentajes no (una casa visitada dos
+ * días cuenta una vez y la RPC no devuelve «octubre al 5»), así que quedan fuera. `null` si no hay filas por día en el tramo.
+ */
+export function cifrasDeVisitasEnUnTramo(
+  colportor: Pick<ColportorDelReporte, "horasPorDia" | "visitasPorDia">,
+  dias: Fecha[],
+): CifrasDeVisitas | null {
+  let visitas = 0;
+  let bonificables = 0;
+  let hayFilas = false;
+  for (const d of dias) {
+    const dia = colportor.visitasPorDia?.[d];
+    if (!dia) continue;
+    hayFilas = true;
+    visitas += dia.visitas;
+    bonificables += dia.bonificables;
+  }
+  if (!hayFilas && !dias.some((d) => d in colportor.horasPorDia)) return null;
+  return { visitas, casas: 0, porcentajeRechazo: null, porcentajeNoContesta: null, bonificables };
 }
 
 /** El valor de una cifra de casas, o `null` si el período no tiene datos o no hay sobre qué calcularla (un porcentaje sin casas). */

@@ -288,6 +288,7 @@ Deno.test("datos · lo que se lee no incluye nada de clientes: solo los campos d
     "nombre",
     "sinDatosDesde",
     "ventasPorDia",
+    "visitasPorDia",
     "visitasPorPeriodo",
   ]);
 });

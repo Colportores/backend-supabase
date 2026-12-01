@@ -5,6 +5,7 @@ import {
   type Cifra,
   CIFRA_SIN_DATOS,
   cifrasDeVisitasEn,
+  cifrasDeVisitasEnUnTramo,
   type ClaveDeColumna,
   type ColportorDelReporte,
   compararCon,
@@ -206,7 +207,19 @@ function tendenciaDeCelda(
   diasActual: string[],
   diasBase: string[] | null,
   clave: MedidaDeVisitas,
+  baseParcial = false,
 ): Tendencia | null {
+  if (baseParcial) {
+    // El mes en curso se compara con el mes anterior hasta el mismo día: solo se arma lo que se suma por día (visitas y
+    // bonificables, de las filas por día); las casas y los porcentajes no se pueden armar para ese tramo: sin tendencia.
+    if (clave !== "visitas" && clave !== "bonificables") return null;
+    if (diasBase === null) return null;
+    return tendenciaDeVisitas(
+      clave,
+      { cifras: cifrasDeVisitasEn(colportor, granularidad, diasActual), horas: propios.horas(diasActual) },
+      { cifras: cifrasDeVisitasEnUnTramo(colportor, diasBase), horas: propios.horas(diasBase) },
+    );
+  }
   return tendenciaDeVisitas(
     clave,
     { cifras: cifrasDeVisitasEn(colportor, granularidad, diasActual), horas: propios.horas(diasActual) },
@@ -350,6 +363,7 @@ export function armarReporte(datos: DatosDelReporte, ambito: Ambito, granularida
                   periodoActual.diasActual,
                   periodoActual.diasBase,
                   c.clave,
+                  periodoActual.baseParcial,
                 ),
               };
             }

@@ -252,6 +252,7 @@ interface ColportorAcumulado {
   horasPorDia: Record<Fecha, number>;
   ventasPorDia: Record<Fecha, VentasDelDia>;
   visitasPorPeriodo: Record<Fecha, CifrasDeVisitas>;
+  visitasPorDia: Record<Fecha, { visitas: number; bonificables: number }>;
 }
 
 interface CiudadAcumulada {
@@ -402,6 +403,7 @@ export async function leerDatos(
         horasPorDia: {},
         ventasPorDia: {},
         visitasPorPeriodo: {},
+        visitasPorDia: {},
       };
       ciudad.colportores.set(colportorId, acumulado);
       todos.set(colportorId, acumulado);
@@ -426,7 +428,13 @@ export async function leerDatos(
     const rpc = "ventas_por_ciudad_y_colportor";
     const acumulado = colportorDe(rpc, grupoDe(rpc, fila), fila);
     const fecha = dia(rpc, fila, "periodo_inicio");
-    if (granularidad === "dia") acumulado.visitasPorPeriodo[fecha] = cifrasDeVisitasDeLaFila(rpc, fila);
+    const delDia = cifrasDeVisitasDeLaFila(rpc, fila);
+    if (granularidad === "dia") acumulado.visitasPorPeriodo[fecha] = delDia;
+    // Lo que se suma por día queda aparte: el mes en curso se compara con el anterior «a la misma fecha».
+    acumulado.visitasPorDia[fecha] = {
+      visitas: (acumulado.visitasPorDia[fecha]?.visitas ?? 0) + delDia.visitas,
+      bonificables: (acumulado.visitasPorDia[fecha]?.bonificables ?? 0) + delDia.bonificables,
+    };
     const ventas = numero(rpc, fila, "ventas");
     const presentaciones = numero(rpc, fila, "presentaciones");
     const monto = numero(rpc, fila, "monto_total") / 100;
@@ -473,6 +481,7 @@ export async function leerDatos(
         horasPorDia: a.horasPorDia,
         ventasPorDia: a.ventasPorDia,
         visitasPorPeriodo: a.visitasPorPeriodo,
+        visitasPorDia: a.visitasPorDia,
         sinDatosDesde: sinDatosDesde(a.horasPorDia, hoy, hasta),
       })),
   });

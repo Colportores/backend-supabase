@@ -376,3 +376,33 @@ Deno.test("reporte · sin la lectura de casas de un período (quien no figura en
     true,
   );
 });
+
+Deno.test("reporte · con «Meses» y el mes en curso, visitas y bonificables se comparan contra el mes anterior «a la misma fecha», y las casas y los porcentajes sin tendencia", async () => {
+  // Jueves 05/11: noviembre a la fecha (lun 2 a mié 4) contra octubre hasta el 5 (solo el lunes 5: la campaña empezó ese día).
+  // Ana trabaja todos los días igual: 6 h, 2 ventas y 10 visitas (8 casas, 2 bonificables) por día.
+  const ana = colportorQueTrabaja(1, "Ana", "Pérez", "2026-10-05", "2026-11-04");
+  ana.casas = {
+    dia: Object.fromEntries(
+      Object.keys(ana.horas!).map((d) => [d, [10, 8, 10, 10, 2] as [number, number, number, number, number]]),
+    ),
+    // La RPC por mes devuelve meses enteros: octubre (24 días hábiles) y noviembre a la fecha (3).
+    mes: { "2026-10-01": [240, 150, 10, 10, 48], "2026-11-01": [30, 24, 10, 10, 6] },
+  };
+  const r = armarReporte(
+    await datos(mundoVacio({ colportores: [ana] }), "2026-11-05", "mes"),
+    { tipo: "todas" },
+    "mes",
+  );
+  assertEquals(r.periodo, "nov. a la fecha contra oct. a la misma fecha");
+  const fila = filasDe(r)[0];
+  const celda = (clave: string) => fila.celdas.find((c) => c.clave === clave)!;
+  assertEquals(celda("visitas").valor, "30");
+  assertEquals(celda("ventas").valor, "6");
+  // Las que se suman por día tienen el mismo tramo que las ventas: 3 días contra 1.
+  assertEquals(celda("ventas").tendencia, { sentido: "sube", texto: "200%" });
+  assertEquals(celda("visitas").tendencia, celda("ventas").tendencia);
+  assertEquals(celda("bonificables").tendencia, celda("ventas").tendencia);
+  // Las casas y los porcentajes no se pueden armar para «octubre al 5»: sin tendencia, nunca contra el mes entero.
+  for (const c of ["casas", "porcentajeRechazo", "porcentajeNoContesta"]) assertEquals(celda(c).tendencia, null, c);
+  assertEquals(celda("casas").valor, "24");
+});
