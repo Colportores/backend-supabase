@@ -78,23 +78,15 @@ jobs:
       tag_name: ${{ steps.rp.outputs.tag_name }}
       sha: ${{ steps.rp.outputs.sha }}
     steps:
-      # Con el GITHUB_TOKEN release-please no puede: el repo no deja que Actions abra PRs, la rama del Release PR
-      # (`release-please--branches--production`) no cumple el ruleset «nomenclatura de ramas», y un PR abierto con ese
-      # token no dispara CI. Hace falta un token propio (docs/releases.md § «Secretos y variables»).
-      - name: Token de release-please
-        env:
-          RELEASE_PLEASE_TOKEN: ${{ secrets.RELEASE_PLEASE_TOKEN }}
-        run: |
-          if [ -z "${RELEASE_PLEASE_TOKEN:-}" ]; then
-            echo "::error::Falta el secreto de repo RELEASE_PLEASE_TOKEN (token de una GitHub App o fine-grained PAT con Contents, Pull requests e Issues en escritura sobre este repo). Ver docs/releases.md § «Secretos y variables»."
-            exit 1
-          fi
-
+      # Con el GITHUB_TOKEN (decisión de Cristian del 30/11, P1 de los pendientes de releases): el repo deja que Actions
+      # abra PRs y el ruleset «nomenclatura de ramas» excluye `refs/heads/release-please--**`. El Release PR que abre
+      # este token no dispara CI, y no hace falta: el ruleset de `production` no exige checks y el CI corre igual sobre el
+      # push del merge, antes del release (docs/releases.md § «El Release PR»).
       - name: release-please
         id: rp
         uses: googleapis/release-please-action@45996ed1f6d02564a971a2fa1b5860e934307cf7 # v5.0.0
         with:
-          token: ${{ secrets.RELEASE_PLEASE_TOKEN }}
+          token: ${{ github.token }}
           target-branch: production
           config-file: release-please-config.json
           manifest-file: .release-please-manifest.json
@@ -259,7 +251,7 @@ jobs:
             --lista "$RUNNER_TEMP/lista.json" --dry-run "$RUNNER_TEMP/dry-run.txt" \
             --salida "$RUNNER_TEMP/pendientes.txt" --github-output "$GITHUB_OUTPUT"
 
-      - name: Migraciones destructivas
+      - name: Migraciones que borran datos
         if: env.SOLO_FUNCIONES != 'true' && steps.plan.outputs.pendientes != '0'
         run: |
           set -euo pipefail
@@ -352,10 +344,12 @@ jobs:
             grep -qx "$n" <<< "$nombres" || echo "::warning::Falta el secreto de función ${n} en producción (supabase secrets set; README de la función)."
           done
 
+  # También cuando el deploy falla o se cancela: si `db push` aplicó una parte, el Release tiene que decirlo (el
+  # redeploy a mano solo ve lo que falta).
   etiquetar:
     name: etiquetar el release
     needs: deploy
-    if: needs.deploy.result == 'success' && (github.event_name == 'workflow_run' || !inputs.dry_run)
+    if: always() && needs.deploy.outputs.tag != '' && (github.event_name == 'workflow_run' || !inputs.dry_run)
     runs-on: ubuntu-latest
     timeout-minutes: 5
     permissions:
@@ -365,19 +359,33 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
           TAG: ${{ needs.deploy.outputs.tag }}
-          RANGO: ${{ needs.deploy.outputs.rango || 'ninguna (solo funciones)' }}
-          RESPALDO: ${{ needs.deploy.outputs.respaldo || 'ninguno (sin migraciones que aplicar)' }}
+          RESULTADO: ${{ needs.deploy.result }}
+          APLICADO: ${{ needs.deploy.outputs.aplicado }}
+          RANGO: ${{ needs.deploy.outputs.rango || 'ninguna (solo funciones, o el deploy cortó antes del plan)' }}
+          RESPALDO: ${{ needs.deploy.outputs.respaldo || 'ninguno (sin migraciones que aplicar, o el deploy cortó antes del respaldo)' }}
           CORRIDA: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
         run: |
           set -euo pipefail
           gh release view "$TAG" --repo "$GITHUB_REPOSITORY" --json body --jq .body > notas.md
           {
             echo
-            echo "### Despliegue en producción ($(date -u +%Y-%m-%dT%H:%MZ))"
-            echo
-            echo "- Migraciones aplicadas: ${RANGO}"
-            echo "- Respaldo previo (cifrado, en el bucket de respaldos): ${RESPALDO}"
-            echo "- Edge Functions publicadas: las de \`supabase/functions/\` del tag"
+            if [ "$RESULTADO" = "success" ]; then
+              echo "### Despliegue en producción ($(date -u +%Y-%m-%dT%H:%MZ))"
+              echo
+              echo "- Migraciones aplicadas: ${RANGO}"
+              echo "- Respaldo previo (cifrado, en el bucket de respaldos): ${RESPALDO}"
+              echo "- Edge Functions publicadas: las de \`supabase/functions/\` del tag"
+            else
+              echo "### Despliegue en producción INCOMPLETO ($(date -u +%Y-%m-%dT%H:%MZ), resultado: ${RESULTADO})"
+              echo
+              echo "- Migraciones del plan: ${RANGO}"
+              echo "- Respaldo previo (cifrado, en el bucket de respaldos): ${RESPALDO}"
+              if [ "$APLICADO" = "true" ]; then
+                echo "- Las migraciones quedaron aplicadas y verificadas; falló un paso posterior (Edge Functions o secretos)."
+              else
+                echo "- Si cortó al aplicar, una parte puede haber quedado aplicada (cada migración va en su transacción): manda el historial del destino (\`supabase migration list\`). El redeploy a mano aplica solo lo que falta."
+              fi
+            fi
             echo "- Corrida: ${CORRIDA}"
           } >> notas.md
           gh release edit "$TAG" --repo "$GITHUB_REPOSITORY" --notes-file notas.md
