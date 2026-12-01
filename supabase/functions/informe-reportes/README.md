@@ -14,14 +14,21 @@ stack de
 1. Toma el JWT de la coordinadora (`Authorization: Bearer …`) y **lee con él** las mismas RPC que la pantalla:
    `campanias_del_coordinador()`, `horas_por_ciudad_y_colportor()`, `ventas_por_ciudad_y_colportor()`,
    `zonas_por_colportor()` y `ciudades_de_campania()`. Manda la RLS y los permisos de las RPC: la función **nunca usa la
-   clave de servicio** (solo la clave pública del proyecto para el encabezado `apikey`).
+   clave de servicio** (solo la clave pública del proyecto para el encabezado `apikey`). Las cifras de casas (`visitas`,
+   `casas`, `porcentajeRechazo`, `porcentajeNoContesta` y `bonificables`, migración 0215,
+   [backend-supabase#331](https://github.com/Colportores/backend-supabase/issues/331)) vienen de
+   `ventas_por_ciudad_y_colportor()` ya calculadas para el período que se muestra: con «Días» salen de las mismas filas
+   por día; con «Semanas» o «Meses» se pide también esa RPC por semana o por mes, porque una casa que se visita dos días
+   de la semana cuenta una vez y el porcentaje sale de su última visita de la semana: no se arman sumando días.
 2. Arma el reporte con las mismas cuentas y los mismos textos que la pantalla (períodos, tendencia contra el período
    anterior, «sin datos desde…», «S2 contra S1»): `calculo.ts` y `reporte.ts` son la regla de `calculo.ts`,
    `metricas.ts`, `ambito.ts` y `armado.ts` del panel. Si la regla cambia allá, cambia acá.
 3. Dibuja el PDF con **pdf-lib** (JavaScript puro, corre en Deno, sin navegador headless): la marca, los filtros
    aplicados (campaña, ver, agrupado por, período, al día), las tarjetas con su gráfico y la tabla, en A4, con
-   encabezado de tabla repetido, la ciudad siempre con su primera fila y «Página n de N». Tipografías estándar del PDF
-   (no se incrusta ninguna); una letra que no trae («Ł», emoji, otro alfabeto) sale como la más parecida o como «?».
+   encabezado de tabla repetido, la ciudad siempre con su primera fila y «Página n de N». Con más de cinco columnas en
+   la tabla (las nueve de Reportes) la hoja va apaisada y las columnas se achican para dejarle lugar al nombre.
+   Tipografías estándar del PDF (no se incrusta ninguna); una letra que no trae («Ł», emoji, otro alfabeto) sale como la
+   más parecida o como «?».
 4. **Nunca lleva datos de clientes**: las RPC no los devuelven y el archivo solo tiene el nombre de cada colportor y
    totales («el coordinador ve montos, no clientes»; decisión «CSV nombres» del 23/10: el nombre del colportor sí).
 
@@ -55,10 +62,14 @@ Tiene que ser una lista de columnas conocidas, sin repetir (`horas`, `visitas`, 
 `porcentajeRechazo`, `porcentajeNoContesta`, `ventas`, `bonificables`, `monto`, `porCobrar`, `diasTrabajados`,
 `promedio`, `acompaniadas`: la misma lista que valida `public.error_de_preferencia_de_reporte()` de la migración 0212;
 `COLPORTOR` va siempre primera y no figura); cualquier otra cosa es `400 pedido_invalido`. Sin el parámetro, o vacío (el
-panel muestra las de todos), salen todas, como antes. Hoy el informe arma `horas`, `presentaciones`, `ventas` y `monto`:
-una columna conocida que todavía no arma se salta sin error pero se nombra: al pie de la tabla el PDF dice «Todavía no
-disponibles en el informe: CASAS, % RECHAZO» (decisión del 30/11; las cifras nuevas, en backend-supabase#331); si no
-queda ninguna, salen todas (nunca una tabla vacía). Las tarjetas no cambian.
+panel muestra las de todos), salen todas las que el informe arma: `horas`, `visitas`, `casas`, `presentaciones`,
+`porcentajeRechazo`, `porcentajeNoContesta`, `ventas`, `bonificables` y `monto` (en ese orden, el del embudo del diseño
+32 · K; las de casas desde backend-supabase#331: una casa con varias visitas cuenta una vez, los porcentajes salen de
+las casas visitadas según su última visita del período, «—» sin casas, y la visita de cobro no cuenta). Una columna
+conocida que todavía no arma (`porCobrar`, `diasTrabajados`, `promedio`, `acompaniadas`) se salta sin error pero se
+nombra: al pie de la tabla el PDF dice «Todavía no disponibles en el informe: % POR COBRAR, PROMEDIO» (decisión del
+30/11); si no queda ninguna, salen todas (nunca una tabla vacía). Las tarjetas no cambian. Las cifras de casas llevan su
+tendencia contra el período anterior como en el diseño: en porcentaje, y en puntos (`▲ 3 pts`) los porcentajes.
 
 | Resultado                                          | Cuándo                                                                                     | Cuerpo                                                                                                                                                                                 |
 | -------------------------------------------------- | ------------------------------------------------------------------------------------------ | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |

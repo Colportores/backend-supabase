@@ -14,13 +14,13 @@ import { ETIQUETA_DE_GRANULARIDAD, type ReporteArmado } from "./reporte.ts";
  * y `dibujar` lo vuelca al PDF. Las coordenadas de la maqueta son de arriba hacia abajo, en puntos.
  */
 
-const ANCHO_PAGINA = 595.28;
-const ALTO_PAGINA = 841.89;
+/** A4 de pie. Con más de `COLUMNAS_MAXIMAS_EN_VERTICAL` columnas en la tabla el documento va apaisado (las nueve de Reportes no entran de pie). */
+const ANCHO_A4 = 595.28;
+const ALTO_A4 = 841.89;
+const COLUMNAS_MAXIMAS_EN_VERTICAL = 5;
 const MARGEN = 40;
-const ANCHO_UTIL = ANCHO_PAGINA - 2 * MARGEN;
 /** Lo que se reserva abajo para el pie de página. */
 const ALTO_PIE = 30;
-const LIMITE_INFERIOR = ALTO_PAGINA - MARGEN - ALTO_PIE;
 
 type Color = readonly [number, number, number];
 
@@ -66,6 +66,9 @@ export type Operacion =
 
 export interface Pagina {
   operaciones: Operacion[];
+  /** El tamaño de la hoja en puntos: A4 de pie o apaisada. */
+  ancho: number;
+  alto: number;
 }
 
 /** Lo que la maqueta necesita saber de las tipografías: cuánto mide un texto y qué letras no se pueden escribir. */
@@ -179,8 +182,17 @@ const INTERLINEADO = 1.25;
 class Maqueta {
   readonly paginas: Pagina[] = [];
   y = MARGEN;
+  readonly ancho: number;
+  readonly alto: number;
+  /** El ancho de lo que se escribe: la hoja menos los dos márgenes. */
+  readonly anchoUtil: number;
+  private readonly limiteInferior: number;
 
-  constructor(readonly medidor: Medidor) {
+  constructor(readonly medidor: Medidor, apaisada = false) {
+    this.ancho = apaisada ? ALTO_A4 : ANCHO_A4;
+    this.alto = apaisada ? ANCHO_A4 : ALTO_A4;
+    this.anchoUtil = this.ancho - 2 * MARGEN;
+    this.limiteInferior = this.alto - MARGEN - ALTO_PIE;
     this.paginaNueva();
   }
 
@@ -189,13 +201,13 @@ class Maqueta {
   }
 
   paginaNueva(): void {
-    this.paginas.push({ operaciones: [] });
+    this.paginas.push({ operaciones: [], ancho: this.ancho, alto: this.alto });
     this.y = MARGEN;
   }
 
   /** Si lo que sigue no entra en la página, empieza otra. Devuelve `true` si cambió de página. */
   asegurar(alto: number): boolean {
-    if (this.y + alto <= LIMITE_INFERIOR) return false;
+    if (this.y + alto <= this.limiteInferior) return false;
     this.paginaNueva();
     return true;
   }
@@ -274,9 +286,9 @@ class Maqueta {
 const FRANJA_ENCABEZADO = 26;
 
 function encabezado(m: Maqueta): void {
-  m.rect(MARGEN, m.y, ANCHO_UTIL, FRANJA_ENCABEZADO, COLOR_MARCA);
+  m.rect(MARGEN, m.y, m.anchoUtil, FRANJA_ENCABEZADO, COLOR_MARCA);
   m.texto(MARGEN + 12, m.y + 17, "Colportaje", "negrita", 12, BLANCO);
-  m.texto(MARGEN + ANCHO_UTIL - 12, m.y + 17, "Coordinador · Reportes", "normal", 9, BLANCO, "der");
+  m.texto(MARGEN + m.anchoUtil - 12, m.y + 17, "Coordinador · Reportes", "normal", 9, BLANCO, "der");
   m.y += FRANJA_ENCABEZADO;
 }
 
@@ -293,11 +305,11 @@ function filtros(m: Maqueta, reporte: ReporteArmado, contexto: ContextoDelInform
   const tam = 9;
   const filas = lista.map((f) => ({
     ...f,
-    lineas: envolver(m.medidor, "normal", tam, f.valor, ANCHO_UTIL - 2 * relleno - columna - 12),
+    lineas: envolver(m.medidor, "normal", tam, f.valor, m.anchoUtil - 2 * relleno - columna - 12),
   }));
   const alto = 2 * relleno + filas.reduce((suma, f) => suma + f.lineas.length * tam * INTERLINEADO + 3, -3);
   m.asegurar(alto);
-  m.rect(MARGEN, m.y, ANCHO_UTIL, alto, COLOR_FONDO_FILTROS, COLOR_BORDE);
+  m.rect(MARGEN, m.y, m.anchoUtil, alto, COLOR_FONDO_FILTROS, COLOR_BORDE);
   let y = m.y + relleno;
   for (const f of filas) {
     m.texto(MARGEN + relleno, y + tam, f.etiqueta, "negrita", tam, COLOR_TEXTO);
@@ -310,7 +322,7 @@ function filtros(m: Maqueta, reporte: ReporteArmado, contexto: ContextoDelInform
 function tarjetas(m: Maqueta, reporte: ReporteArmado): void {
   if (reporte.tarjetas.length === 0) return;
   const huecoEntre = 10;
-  const ancho = (ANCHO_UTIL - huecoEntre * (reporte.tarjetas.length - 1)) / reporte.tarjetas.length;
+  const ancho = (m.anchoUtil - huecoEntre * (reporte.tarjetas.length - 1)) / reporte.tarjetas.length;
   const relleno = 8;
   const interior = ancho - 2 * relleno;
   const altoGrafico = 38;
@@ -374,37 +386,59 @@ function tarjetas(m: Maqueta, reporte: ReporteArmado): void {
   m.y += alto + 14;
 }
 
+/** Lo más ancho que va una columna de cifra; con muchas columnas se achican para dejarle lugar al nombre. */
 const ANCHO_COLUMNA_DE_CIFRA = 76;
+/** Lo mínimo que se le deja al nombre del colportor cuando se achican las columnas de cifras. */
+const ANCHO_MINIMO_DEL_NOMBRE = 150;
 const RELLENO_CELDA = 5;
+const TAMANIOS_DE_ENCABEZADO = [7, 6.5, 6, 5.5];
 
 function tabla(m: Maqueta, reporte: ReporteArmado): void {
   const { columnas, filas, primeraColumna } = reporte.tabla;
-  const anchoNombre = ANCHO_UTIL - columnas.length * ANCHO_COLUMNA_DE_CIFRA;
-  const xDeColumna = (k: number) => MARGEN + anchoNombre + k * ANCHO_COLUMNA_DE_CIFRA;
+  const anchoColumna = Math.min(
+    ANCHO_COLUMNA_DE_CIFRA,
+    Math.floor((m.anchoUtil - ANCHO_MINIMO_DEL_NOMBRE) / Math.max(1, columnas.length)),
+  );
+  const anchoNombre = m.anchoUtil - columnas.length * anchoColumna;
+  const xDeColumna = (k: number) => MARGEN + anchoNombre + k * anchoColumna;
+  // El encabezado más grande que deja entera la palabra más larga de cada columna (las que no entran se parten en dos líneas).
+  const tamEncabezado =
+    TAMANIOS_DE_ENCABEZADO.find((tam) =>
+      columnas.every((c) =>
+        m.medidor.limpiar("negrita", c.encabezado).split(/\s+/).every((palabra) =>
+          m.medidor.medir("negrita", tam, palabra) <= anchoColumna - 2 * RELLENO_CELDA
+        )
+      )
+    ) ?? TAMANIOS_DE_ENCABEZADO[TAMANIOS_DE_ENCABEZADO.length - 1];
 
   const cabecera = (): void => {
-    const tam = 7;
-    const lineasPrimera = envolver(m.medidor, "negrita", tam, primeraColumna, anchoNombre - 2 * RELLENO_CELDA);
-    const alto = lineasPrimera.length * tam * INTERLINEADO + 8;
+    const tam = tamEncabezado;
+    const lineasPrimera = envolver(m.medidor, "negrita", 7, primeraColumna, anchoNombre - 2 * RELLENO_CELDA);
+    const lineasDeColumnas = columnas.map((c) =>
+      envolver(m.medidor, "negrita", tam, c.encabezado, anchoColumna - 2 * RELLENO_CELDA)
+    );
+    const alto = Math.max(lineasPrimera.length * 7, ...lineasDeColumnas.map((l) => l.length * tam)) * INTERLINEADO + 8;
     m.asegurar(alto + 30);
-    m.parrafo(MARGEN + RELLENO_CELDA, m.y + 3, lineasPrimera, "negrita", tam, COLOR_SUAVE);
-    columnas.forEach((c, k) => {
-      m.texto(
-        xDeColumna(k) + ANCHO_COLUMNA_DE_CIFRA - RELLENO_CELDA,
-        m.y + 3 + tam,
-        c.encabezado,
-        "negrita",
-        tam,
-        COLOR_SUAVE,
-        "der",
-      );
+    m.parrafo(MARGEN + RELLENO_CELDA, m.y + 3, lineasPrimera, "negrita", 7, COLOR_SUAVE);
+    lineasDeColumnas.forEach((lineas, k) => {
+      lineas.forEach((linea, l) => {
+        m.texto(
+          xDeColumna(k) + anchoColumna - RELLENO_CELDA,
+          m.y + 3 + tam + l * tam * INTERLINEADO,
+          linea,
+          "negrita",
+          tam,
+          COLOR_SUAVE,
+          "der",
+        );
+      });
     });
-    m.linea(MARGEN, m.y + alto, MARGEN + ANCHO_UTIL, m.y + alto, COLOR_BORDE);
+    m.linea(MARGEN, m.y + alto, MARGEN + m.anchoUtil, m.y + alto, COLOR_BORDE);
     m.y += alto;
   };
 
   // Descripción de la tabla, para quien lee el documento sin mirar la pantalla.
-  const descripcion = envolver(m.medidor, "negrita", 9, reporte.tabla.descripcion, ANCHO_UTIL);
+  const descripcion = envolver(m.medidor, "negrita", 9, reporte.tabla.descripcion, m.anchoUtil);
   m.asegurar(descripcion.length * 9 * INTERLINEADO + 50);
   m.y += m.parrafo(MARGEN, m.y, descripcion, "negrita", 9, COLOR_MARCA) + 4;
   cabecera();
@@ -427,7 +461,7 @@ function tabla(m: Maqueta, reporte: ReporteArmado): void {
       const alto = 18;
       // Una ciudad no queda sola al pie de la página: se pasa a la siguiente con su primera fila.
       if (m.asegurar(alto + 34)) cabecera();
-      m.rect(MARGEN, m.y, ANCHO_UTIL, alto, COLOR_FONDO_GRUPO);
+      m.rect(MARGEN, m.y, m.anchoUtil, alto, COLOR_FONDO_GRUPO);
       const nombre = m.medidor.limpiar("negrita", fila.nombre);
       m.texto(MARGEN + RELLENO_CELDA, m.y + 12, nombre, "negrita", 9, COLOR_MARCA);
       m.texto(
@@ -454,11 +488,11 @@ function tabla(m: Maqueta, reporte: ReporteArmado): void {
     const usado = m.parrafo(MARGEN + RELLENO_CELDA, arriba, nombre, "negrita", 9, COLOR_TEXTO);
     m.parrafo(MARGEN + RELLENO_CELDA, arriba + usado, nota, "normal", 7.5, COLOR_SUAVE);
     fila.celdas.forEach((c, k) => {
-      const derecho = xDeColumna(k) + ANCHO_COLUMNA_DE_CIFRA - RELLENO_CELDA;
+      const derecho = xDeColumna(k) + anchoColumna - RELLENO_CELDA;
       m.texto(derecho, arriba + 9, c.valor, "normal", 9, c.sinDatos ? COLOR_SUAVE : COLOR_TEXTO, "der");
       if (c.tendencia) m.tendencia(c.tendencia, derecho, arriba + 9 + 8 * INTERLINEADO, 7);
     });
-    m.linea(MARGEN, m.y + alto, MARGEN + ANCHO_UTIL, m.y + alto, COLOR_BORDE_SUAVE);
+    m.linea(MARGEN, m.y + alto, MARGEN + m.anchoUtil, m.y + alto, COLOR_BORDE_SUAVE);
     m.y += alto;
   });
 
@@ -469,7 +503,7 @@ function tabla(m: Maqueta, reporte: ReporteArmado): void {
       "normal",
       7.5,
       `Todavía no disponibles en el informe: ${reporte.columnasSinArmar.join(", ")}`,
-      ANCHO_UTIL,
+      m.anchoUtil,
     );
     m.asegurar(texto.length * 7.5 * INTERLINEADO + 12);
     m.y += m.parrafo(MARGEN, m.y + 8, texto, "normal", 7.5, COLOR_SUAVE) + 8;
@@ -478,13 +512,13 @@ function tabla(m: Maqueta, reporte: ReporteArmado): void {
 
 /** Qué va en cada página del informe. */
 export function maquetar(reporte: ReporteArmado, contexto: ContextoDelInforme, medidor: Medidor): Pagina[] {
-  const m = new Maqueta(medidor);
+  const m = new Maqueta(medidor, reporte.tabla.columnas.length > COLUMNAS_MAXIMAS_EN_VERTICAL);
   encabezado(m);
   m.y += 16;
 
-  const titulo = envolver(medidor, "serifNegrita", 22, reporte.titulo, ANCHO_UTIL);
+  const titulo = envolver(medidor, "serifNegrita", 22, reporte.titulo, m.anchoUtil);
   m.y += m.parrafo(MARGEN, m.y, titulo, "serifNegrita", 22, COLOR_MARCA) + 2;
-  const subtitulo = envolver(medidor, "normal", 11, reporte.subtitulo, ANCHO_UTIL);
+  const subtitulo = envolver(medidor, "normal", 11, reporte.subtitulo, m.anchoUtil);
   m.y += m.parrafo(MARGEN, m.y, subtitulo, "normal", 11, COLOR_SUAVE) + 8;
 
   filtros(m, reporte, contexto);
@@ -496,10 +530,10 @@ export function maquetar(reporte: ReporteArmado, contexto: ContextoDelInforme, m
     fechaCompleta(contexto.hoy)
   }. Muestra lo mismo que la pantalla; no incluye datos de clientes.`;
   m.paginas.forEach((pagina, i) => {
-    const y = ALTO_PAGINA - MARGEN;
-    m.linea(MARGEN, y - 10, MARGEN + ANCHO_UTIL, y - 10, COLOR_BORDE_SUAVE, pagina);
+    const y = m.alto - MARGEN;
+    m.linea(MARGEN, y - 10, MARGEN + m.anchoUtil, y - 10, COLOR_BORDE_SUAVE, pagina);
     m.texto(MARGEN, y, pie, "normal", 7, COLOR_SUAVE, undefined, pagina);
-    m.texto(MARGEN + ANCHO_UTIL, y, `Página ${i + 1} de ${m.paginas.length}`, "normal", 7, COLOR_SUAVE, "der", pagina);
+    m.texto(MARGEN + m.anchoUtil, y, `Página ${i + 1} de ${m.paginas.length}`, "normal", 7, COLOR_SUAVE, "der", pagina);
   });
   return m.paginas;
 }
@@ -511,10 +545,10 @@ function aColor(color: Color) {
 function dibujar(
   pagina: PDFPage,
   operaciones: Operacion[],
+  alto: number,
   fuentes: Record<NombreDeFuente, PDFFont>,
   medidor: Medidor,
 ): void {
-  const alto = ALTO_PAGINA;
   for (const op of operaciones) {
     switch (op.tipo) {
       case "texto": {
@@ -579,8 +613,8 @@ export async function crearInformePdf(
   documento.setCreationDate(creado);
   documento.setModificationDate(creado);
 
-  for (const { operaciones } of maquetar(reporte, contexto, medidor)) {
-    dibujar(documento.addPage([ANCHO_PAGINA, ALTO_PAGINA]), operaciones, fuentes, medidor);
+  for (const { operaciones, ancho, alto } of maquetar(reporte, contexto, medidor)) {
+    dibujar(documento.addPage([ancho, alto]), operaciones, alto, fuentes, medidor);
   }
   return await documento.save();
 }

@@ -224,7 +224,12 @@ export async function manejar(pedido: Request, dependencias: Dependencias): Prom
 
   try {
     const hoy = hoyEnMontevideo(dependencias.ahora());
-    const datos = await leerDatos(crearLlamadaRpc(dependencias, autorizacion), datosDelPedido.campaniaId, hoy);
+    const datos = await leerDatos(
+      crearLlamadaRpc(dependencias, autorizacion),
+      datosDelPedido.campaniaId,
+      hoy,
+      datosDelPedido.granularidad,
+    );
     if (!datos) return errorJson("sin_campania");
 
     const reporte = soloLasColumnas(

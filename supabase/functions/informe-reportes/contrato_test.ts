@@ -29,7 +29,7 @@ async function migraciones(): Promise<{ nombre: string; texto: string }[]> {
 function nombres(lista: string): string[] {
   return lista
     .split(",")
-    .map((p) => p.trim().replace(/^(in|out|inout)\s+/i, "").split(/\s+/)[0])
+    .map((p) => p.trim().replace(/^(in|out|inout)\s+/i, "").split(/\s+/)[0].replaceAll('"', ""))
     .filter((n) => n !== "");
 }
 
@@ -74,6 +74,12 @@ const LEIDAS: Record<string, string[]> = {
     "ventas",
     "monto_total",
     "presentaciones",
+    // Las cifras de casas (0215, backend-supabase#331): con los nombres de las columnas de Reportes (0212).
+    "visitas",
+    "casas",
+    "porcentajeRechazo",
+    "porcentajeNoContesta",
+    "bonificables",
   ],
 };
 
@@ -143,4 +149,15 @@ Deno.test("contrato · las columnas conocidas de la función son las que valida 
   }
   assert(lista, "ninguna migración define public.error_de_preferencia_de_reporte");
   assertEquals(lista, [...COLUMNAS_CONOCIDAS]);
+});
+
+Deno.test("contrato · las cifras de casas que lee la función son columnas de Reportes (las que valida la 0212)", async () => {
+  const { columnas } = await definicionDe("ventas_por_ciudad_y_colportor");
+  const nuevas = ["visitas", "casas", "porcentajeRechazo", "porcentajeNoContesta", "bonificables"];
+  for (const n of nuevas) {
+    assert((COLUMNAS_CONOCIDAS as readonly string[]).includes(n), `«${n}» no es una columna conocida de Reportes`);
+    assert(columnas.includes(n), `la RPC de ventas no devuelve «${n}»`);
+  }
+  // Van al final, después de lo que ya había: quien lee por posición no se entera.
+  assertEquals(columnas.slice(-nuevas.length), nuevas);
 });
