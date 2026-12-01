@@ -188,10 +188,22 @@ nunca sus valores. Con el bucket y el token mal cargados, el respaldo falla ante
 
 ### Cuánto tiempo se guardan
 
-**A definir por Cristian** (pendiente). Mientras no haya regla, **no se borra nada**: el workflow nunca borra
-respaldos, y el costo de guardarlos es de centavos al mes. La regla se pone en el propio bucket (R2 → bucket →
-Settings → *Object lifecycle rules*): «borrar los objetos del prefijo `produccion/` a los N días de creados». Una regla
-por edad borra también el último respaldo si pasan N días sin releases con migraciones: elegí N con eso en la cabeza.
+**Un mes, rotativo** (decisión de Cristian, 30/11, «Guardar resp.»): se conservan los respaldos de los últimos 31
+días y los más viejos se borran. No se guarda ningún respaldo mensual por más tiempo; si hiciera falta, se pide aparte.
+
+La regla vive **en el bucket**, no en el workflow: el workflow nunca borra respaldos (así un error del deploy no puede
+borrar el único respaldo que hay) y su token de R2 no necesita permiso de borrado. La carga una sola vez Cristian:
+
+1. Cloudflare → R2 → el bucket de respaldos → **Settings** → **Object lifecycle rules** → **Add rule**.
+2. Nombre `rotar-produccion`; prefijo `produccion/`; acción **Delete uploaded objects after this many days**: **31**.
+3. Guardar. R2 aplica la regla solo (puede tardar hasta un día en borrar lo vencido).
+
+**Mientras la regla no esté cargada no se borra nada**: ante la duda, el respaldo sobra, no falta.
+
+**Ojo con un mes sin releases con migraciones.** Se respalda solo cuando un release trae migraciones. Si pasan más de 31
+días sin ninguno, la regla borra también el último respaldo, y el siguiente se toma recién en el release que vuelva a
+tener migraciones. Es lo que implica «un mes rotativo»: si se quiere conservar siempre el último, hay que cambiar la
+regla (un paso del workflow que borre solo después de subir uno nuevo) y eso se decide aparte.
 
 ### Qué NO incluye el respaldo
 
