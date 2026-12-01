@@ -202,8 +202,8 @@ select is((select count(*)::int from public.ciudad where pais_id = pg_temp.u('a1
 
 -- Las que faltan.
 select is((select origen from public.ciudad where nombre = 'San José' and departamento = 'Colonia'), 'OSM', 'San José de Colonia se agregó, OSM (hay dos San José)');
-select is((select (departamento, lat_centro, lon_centro, bbox_oeste is null)::text from public.ciudad where nombre = 'Tranqueras'),
-          '(Rivera,-31.19,-55.76,t)', 'Tranqueras: con el centro de OSM y SIN rectángulo (OSM no trae su límite; no se inventa uno)');
+select is((select (departamento, lat_centro, lon_centro, bbox_oeste is null, bbox_aproximado)::text from public.ciudad where nombre = 'Tranqueras'),
+          '(Rivera,-31.19,-55.76,f,t)', 'Tranqueras: con el centro de OSM y, como OSM no trae su límite, el cuadrado aproximado de 4 x 4 km marcado como tal (0213, #327)');
 select is((select (bbox_oeste, bbox_sur, bbox_este, bbox_norte)::text from public.ciudad where nombre = 'Villa Con Límite'),
           '(-55.6,-31.6,-55.4,-31.4)', 'la villa con límite en OSM lo trae');
 select is((select count(*)::int from public.ciudad where public.normalizar_busqueda(nombre) = 'tranqueras'), 1,

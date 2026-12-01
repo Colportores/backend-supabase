@@ -321,7 +321,9 @@ descarga).
 **Qué se publica lo dice la base, no el repo.** Cada ciudad guarda su rectángulo en `public.ciudad`
 (`bbox_oeste`, `bbox_sur`, `bbox_este`, `bbox_norte`, migración 0031; se carga como dice
 [`guia-carga-manual.md` § 2](guia-carga-manual.md#2-ciudad)) y el publicador publica **las ciudades que lo tienen**. Una
-ciudad sin rectángulo no tiene mapa propio: el publicador la lista («ciudades sin rectángulo …») y sigue. Cada zona
+ciudad sin rectángulo no tiene mapa propio: el publicador la lista («ciudades sin rectángulo …») y sigue; las 11 que OSM
+no delimita llevan un cuadrado aproximado de 4 x 4 km y se publican como las demás
+([abajo](#las-ciudades-sin-área-en-osm-un-cuadrado-aproximado-de-4-x-4-km)). Cada zona
 se corta por su polígono (`public.zona.poligono_geojson`).
 
 ```
@@ -643,7 +645,7 @@ La lista es [`tiles/datos/uruguay-osm.json`](../tiles/datos/uruguay-osm.json):
 | `fuente` | De dónde salió: © OpenStreetMap contributors, ODbL 1.0, la vía (Overpass), **de qué día son los datos de OSM** (`datos_osm_de`) y cuándo se armó la lista (`generado_en`) |
 | `pais` | Uruguay y su rectángulo `[oeste, sur, este, norte]` (la relación `relation/287072`) |
 | `departamentos` | Los 19, con su nombre de OSM («Paysandú», «Río Negro», «Treinta y Tres»…), su código ISO 3166-2 y su rectángulo |
-| `ciudades` | Las ciudades, pueblos y villas (`place` = `city`, `town` o `village`) con nombre: su departamento, su centro y su rectángulo **cuando OSM trae el límite** (el límite administrativo de nivel 8 con el mismo nombre que contiene al centro; si un lugar está mapeado como área, el suyo). Sin límite en OSM, `bbox` es `null`: **no se inventa un rectángulo** y la ciudad no tiene mapa propio hasta tener uno |
+| `ciudades` | Las ciudades, pueblos y villas (`place` = `city`, `town` o `village`) con nombre: su departamento, su centro y su rectángulo **cuando OSM trae el límite** (el límite administrativo de nivel 8 con el mismo nombre que contiene al centro; si un lugar está mapeado como área, el suyo). Sin límite en OSM, `bbox` es `null` en esta lista (**no se inventa ahí**: la lista dice lo que OSM trae); las 11 ciudades que están en ese caso llevan en `public.ciudad` un cuadrado aproximado de 4 x 4 km, por decisión de Cristian ([abajo](#las-ciudades-sin-área-en-osm-un-cuadrado-aproximado-de-4-x-4-km)) |
 | `descartados` | Lo que se dejó afuera al armarla, con el motivo: un pueblo repartido entre departamentos (OSM lo mapea con un solo nodo: Agraciada, Merinos, Tambores, Cerro Chato) queda en uno solo, el que fija `DEPARTAMENTO_DE_LOS_PUEBLOS_REPARTIDOS` en `tiles/src/uruguay.mjs`, y uno nuevo que no figure ahí cae en el primero A-Z y se anota para decidirlo; dos del mismo nombre en un departamento son uno (queda el de mayor categoría y población) |
 
 Se arma con `node src/cli.mjs catalogo-uruguay` (Overpass, de a una consulta y con espera creciente si el servidor está
@@ -678,6 +680,26 @@ De esa lista salen tres cosas:
    ([«Tope Pro»](#qué-falta)).
 3. **El alta a mano** (abajo): el departamento de una ciudad nueva se valida contra esta lista.
 
+### Las ciudades sin área en OSM: un cuadrado aproximado de 4 x 4 km
+
+Decisión de Cristian del 30/11, «Sin área OSM»: **«cuadrado aproximado… un 4x4 por ahora en producción también (issue para
+arreglarlo con el Pro)»** (arreglo de fondo: backend-supabase#328). La regla «no se inventa un rectángulo» de arriba
+vale para la lista de OSM, no para la base: las **11 ciudades** de la lista que OSM no delimita (Balneario Solís, Estanzuela,
+Guazú-Virá, Hipódromo, Las Toscas de Caraguatá, Las Violetas, Mal Abrigo, Minas de Narancio, Playa Linda, San Luis y Santa
+María; en la lista de OSM «Balnerario Solís» y «Santa Maria», como las escribe OSM) llevan en `public.ciudad` un rectángulo
+**aproximado de 4 x 4 km** centrado en su `lat_centro`/`lon_centro`, y con él el publicador les corta y publica su paquete
+como a cualquier otra ciudad (el corte se alinea después a la grilla de teselas z12, así que el mapa es algo más grande).
+
+- **Se reconoce y se reemplaza**: `ciudad.bbox_aproximado = true` (migración 0213). Al cargar el límite real se actualizan
+  los cuatro `bbox_*` **y** se pone `bbox_aproximado = false`; la base no deja marcar como aproximada una ciudad sin
+  rectángulo.
+- **Cómo se carga**: la migración 0213 se lo pone a las 11 que ya estén (la demo); `cargar_catalogo_ciudades()` se lo pone a
+  las que cargue después (producción, donde la lista se carga cuando exista el país Uruguay) y devuelve cuántas en
+  `rectangulos_aproximados`. Solo a ciudades **vivas de Uruguay, sin rectángulo y que la lista trae sin límite**: nunca a
+  una ciudad con rectángulo (de OSM o cargado a mano), dada de baja, cargada a mano que no figura en la lista ni de otro
+  país. Es idempotente.
+- **Para publicar los 11 paquetes**: `publicar --solo ciudades` (tiles.yml), como siempre; sin cambios en el publicador.
+
 ### Una ciudad que no está en OSM: el alta a mano
 
 Decisión de Cristian del 23/10, «Fuera de OSM»: **«A mano, con el departamento de la lista»**. Si un pueblo o barrio no
@@ -708,8 +730,9 @@ select * from public.agregar_ciudad_a_mano('Pueblo Nuevo', 'Rivera');
   **no se mergea hasta que Cristian avise que subió el límite global en Pro**; la medición de cuánto pesan
   (`pmtiles extract --dry-run`) y cuántas descargas entran en la transferencia de Pro.
 - **Las ciudades**: las de OpenStreetMap ya están cargadas por la 0109, pero **solo tienen mapa propio las que traen
-  rectángulo**; las que no (11 de 350 el 26/10) no se publican. Medir cuánto pesa cada una de las que sí; la política de
-  tamaño se ocupa del resto.
+  rectángulo**. Las 11 de 350 que OSM no delimita llevan, desde la 0213 (#327), un cuadrado aproximado de 4 x 4 km y se
+  publican con él hasta el arreglo con Pro (#328). Medir cuánto pesa cada una de las que sí; la política de tamaño se
+  ocupa del resto.
 - **El contrato del sync**: `zona.paquete_mapa` (y `ciudad.bbox_*`) ya viajan en el pull, porque el pull serializa todas
   las columnas, pero **no están en `docs-organizacion/contrato`**. Entran en un PR de docs aparte, que revisa Bruno
   (decisión de Cristian): hasta entonces la app puede leerlas pero el contrato no las promete.
