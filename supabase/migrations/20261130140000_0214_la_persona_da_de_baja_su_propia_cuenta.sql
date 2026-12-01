@@ -31,7 +31,8 @@
 --     de hoy en adelante (en Montevideo); las que ya terminaron no cuentan, y una por empezar sí.
 --   · Repetirla es idempotente: sobre una cuenta que ya está dada de baja devuelve `ya_estaba = true` sin tocar nada ni dejar
 --     otro evento. Sirve para el caso borde de la HU (el servidor dio la baja y el teléfono no llegó a borrarse): la app
---     reintenta, se entera de que la baja está confirmada y termina de borrar.
+--     reintenta, se entera de que la baja está confirmada y termina de borrar. El aviso del teléfono se mira igual: con
+--     operaciones sin subir (un segundo teléfono) es `BA001` también sobre una cuenta ya de baja, y nunca `ok`.
 --
 -- ## Códigos
 --
@@ -95,15 +96,22 @@ begin
       using errcode = 'insufficient_privilege';
   end if;
 
-  -- Ya dada de baja (por ella o por la administración): no se toca nada y la app puede terminar de borrar el teléfono.
-  if v_usuario.deleted_at is not null then
-    return query select v_usuario.deleted_at, true;
-    return;
-  end if;
-
+  -- El aviso del teléfono se mira siempre, también si la cuenta ya está de baja (otro teléfono con ventas sin subir no borra nada).
   if p_operaciones_sin_subir is null or p_operaciones_sin_subir < 0 then
     raise exception 'Avisá cuántas operaciones tiene el teléfono sin subir (0 si no tiene ninguna) para eliminar la cuenta.'
       using errcode = 'invalid_parameter_value';
+  end if;
+
+  -- Ya dada de baja (por ella o por la administración): no se toca nada. Con el teléfono al día, la app puede terminar de borrar;
+  -- con operaciones sin subir, BA001 como siempre: nunca se borra un teléfono con ventas que el servidor no tiene.
+  if v_usuario.deleted_at is not null then
+    if p_operaciones_sin_subir > 0 then
+      raise exception 'Tenés % sin subir y tu cuenta ya está dada de baja: no se puede sincronizar con ella. Pedile ayuda a la administración antes de borrar el teléfono.',
+        case when p_operaciones_sin_subir = 1 then '1 operación' else p_operaciones_sin_subir || ' operaciones' end
+        using errcode = 'BA001';
+    end if;
+    return query select v_usuario.deleted_at, true;
+    return;
   end if;
 
   -- Una cuenta de administración se da de baja por otro administrador (HU-ADM-004).
@@ -180,7 +188,7 @@ comment on function public.dar_de_baja_mi_cuenta(integer) is
   'p_operaciones_sin_subir es lo que el teléfono avisa que tiene sin subir (obligatorio: null o negativo = 22023; más de 0 = '
   'BA001). También la puede pedir una cuenta suspendida (la baja pisa la suspensión, sin darle otro permiso). Rechaza con BA002 al '
   'coordinador de una campaña que no terminó y con BA003 al administrador (que lo pide a otro). Idempotente: sobre una cuenta ya '
-  'dada de baja devuelve ya_estaba = true sin tocar nada. Devuelve baja_en (la hora del servidor) y ya_estaba. Errores: 42501 sin '
+  'dada de baja devuelve ya_estaba = true sin tocar nada (si el teléfono avisa operaciones sin subir, BA001 igual). Devuelve baja_en (la hora del servidor) y ya_estaba. Errores: 42501 sin '
   'sesión o sin perfil; 22023; BA001; BA002; BA003.';
 
 revoke all on function public.dar_de_baja_mi_cuenta(integer) from public, anon, authenticated, service_role;

@@ -235,7 +235,11 @@ select is((select count(*)::int from public.campania_colportor where usuario_id 
 select is(pg_temp.tiene_rol_como('a1', 'COLPORTOR'), false, 'sin ningún rol para la base, aunque su sesión viva un rato más');
 select is(pg_temp.codigo('a1', 0), 'ok', 'volver a pedirla (doble toque, o reintento tras un corte) no falla');
 select ok(pg_temp.pido('a1', 0) like 'ok|%|true', 'y dice que ya estaba');
-select is(pg_temp.pido('a1', 3) like 'ok|%|true', true, 'incluso si el teléfono avisa pendientes: la baja ya está, la app termina de borrar');
+select is(pg_temp.codigo('a1', 3), 'BA001', 'ya de baja pero otro teléfono avisa 3 sin subir: BA001, no ok (la app no borra ventas)');
+select ok(pg_temp.pido('a1', 1) like 'BA001|Tenés 1 operación sin subir y tu cuenta ya está dada de baja%', 'y el mensaje dice qué hacer');
+select is(pg_temp.codigo('a1', null), '22023', 'ya de baja y sin avisar el aviso (null): 22023');
+select is(pg_temp.codigo('a1', -1), '22023', 'ya de baja y negativo: 22023');
+select is(pg_temp.codigo('a8', 2), 'BA001', 'la de la administración con 2 sin subir: BA001');
 select is(pg_temp.eventos('a1'), 1, 'sin un segundo evento');
 select is(pg_temp.baja_de('a1') = (select deleted_at from public.usuario where id = pg_temp.u('a1')), true, 'ni mover la hora de la baja');
 select is(split_part(pg_temp.error_de(
