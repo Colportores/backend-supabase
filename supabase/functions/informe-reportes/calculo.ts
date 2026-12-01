@@ -24,8 +24,30 @@ import {
 
 export type Granularidad = "dia" | "semana" | "mes";
 
-/** Lo que se muestra: las medidas del día, una por columna de la tabla. */
+/** Lo que se muestra y se puede sumar día a día: las medidas del día, una por columna de la tabla. */
 export type Medida = "horas" | "presentaciones" | "ventas" | "monto";
+
+/**
+ * Las cifras de casas de Reportes (backend-supabase#331): no se arman sumando días (una casa que se visita dos días de la semana
+ * cuenta una vez en la semana, y el porcentaje sale de la última visita del período), así que vienen de la RPC ya calculadas para
+ * el período que se muestra (`CifrasDeVisitas`).
+ */
+export type MedidaDeVisitas = "visitas" | "casas" | "porcentajeRechazo" | "porcentajeNoContesta" | "bonificables";
+
+/** Una columna de la tabla: una medida que se suma por día o una cifra de casas calculada por período. */
+export type ClaveDeColumna = Medida | MedidaDeVisitas;
+
+/** Las cifras de casas de un colportor en un período, tal como las calcula la RPC (`ventas_por_ciudad_y_colportor`, 0215). */
+export interface CifrasDeVisitas {
+  visitas: number;
+  /** Casas distintas visitadas en el período. */
+  casas: number;
+  /** De 0 a 100, sobre las casas visitadas; `null` si no hubo casas (no hay sobre qué calcular: no es un 0). */
+  porcentajeRechazo: number | null;
+  porcentajeNoContesta: number | null;
+  /** Libros bonificables vendidos. */
+  bonificables: number;
+}
 
 /** Lo que un colportor hizo en un día: cifras agregadas, nunca quién compró ni cuánto compró cada persona. */
 export interface VentasDelDia {
@@ -42,6 +64,11 @@ export interface ColportorDelReporte {
   nombre: string;
   horasPorDia: Readonly<Record<Fecha, number>>;
   ventasPorDia: Readonly<Record<Fecha, VentasDelDia>>;
+  /**
+   * Las cifras de casas por período, del período que se muestra (día, semana o mes), por el primer día del período que cuenta la
+   * RPC (el día, el lunes o el día 1). Un período que no figura no tiene cifras de la RPC. Ausente en quien no las trae.
+   */
+  visitasPorPeriodo?: Readonly<Record<Fecha, CifrasDeVisitas>>;
   /** Su último día con horas, solo si dejó de llegar información y hace falta avisarlo. */
   sinDatosDesde: Fecha | null;
 }
@@ -176,6 +203,9 @@ export interface Comparacion {
   actual: Cifra;
   /** Cifra del período anterior; `null` si no existe. */
   base: Cifra | null;
+  /** Los días del período que se muestra y los del anterior (`null` si no existe): de ahí salen las cifras de casas. */
+  diasActual: Fecha[];
+  diasBase: Fecha[] | null;
 }
 
 function esAyer(fecha: Fecha, hoy: Fecha): boolean {
@@ -201,6 +231,8 @@ export function compararCon(granularidad: Granularidad, agregar: Agregar, calend
       contra: anterior === undefined ? "" : "contra el día anterior",
       actual: agregar([actual]),
       base: anterior === undefined ? null : agregar([anterior]),
+      diasActual: [actual],
+      diasBase: anterior === undefined ? null : [anterior],
     };
   }
 
@@ -214,6 +246,8 @@ export function compararCon(granularidad: Granularidad, agregar: Agregar, calend
       contra: anterior === undefined ? "" : `contra ${anterior.rotulo}`,
       actual: agregar(actual.dias),
       base: anterior === undefined ? null : agregar(anterior.dias),
+      diasActual: actual.dias,
+      diasBase: anterior === undefined ? null : anterior.dias,
     };
   }
 
@@ -232,6 +266,8 @@ export function compararCon(granularidad: Granularidad, agregar: Agregar, calend
     contra: tieneAnterior ? `contra ${mesAbreviado(ultimo - 1)}${enCurso ? " a la misma fecha" : ""}` : "",
     actual: agregar(diasActual),
     base: tieneAnterior ? agregar(diasBase) : null,
+    diasActual,
+    diasBase: tieneAnterior ? diasBase : null,
   };
 }
 
@@ -277,6 +313,83 @@ export function formatearCifra(cifra: Cifra, total: boolean, medida: Medida): st
     default:
       return formatearEntero(cifra.valor);
   }
+}
+
+/**
+ * La clave con la que la RPC nombra un período: el día mismo, el lunes de la semana o el día 1 del mes (`periodo_inicio` de
+ * `ventas_por_ciudad_y_colportor` con `p_agrupar` = día, semana o mes).
+ */
+export function claveDelPeriodoEnLaRpc(granularidad: Granularidad, dia: Fecha): Fecha {
+  if (granularidad === "dia") return dia;
+  if (granularidad === "semana") return lunesDe(dia);
+  return `${dia.slice(0, 7)}-01`;
+}
+
+/**
+ * Las cifras de casas de un colportor en el período que abarcan `dias` (los días de trabajo del período), o `null` si el período
+ * no tiene datos suyos. Un período donde trabajó (tiene horas) y no visitó ninguna casa tiene cifras: las cantidades son 0 y los
+ * porcentajes `null` (no hay sobre qué calcularlos). Una fila de la RPC que existe solo para comparar (todo en cero) de un período
+ * en el que no trabajó no es un dato, como las de ventas.
+ */
+export function cifrasDeVisitasEn(
+  colportor: Pick<ColportorDelReporte, "horasPorDia" | "visitasPorPeriodo">,
+  granularidad: Granularidad,
+  dias: Fecha[],
+): CifrasDeVisitas | null {
+  if (dias.length === 0) return null;
+  const fila = colportor.visitasPorPeriodo?.[claveDelPeriodoEnLaRpc(granularidad, dias[0])];
+  const trabajo = dias.some((d) => d in colportor.horasPorDia);
+  if (fila && (trabajo || fila.visitas > 0 || fila.bonificables > 0)) return fila;
+  if (trabajo) return { visitas: 0, casas: 0, porcentajeRechazo: null, porcentajeNoContesta: null, bonificables: 0 };
+  return null;
+}
+
+/** El valor de una cifra de casas, o `null` si el período no tiene datos o no hay sobre qué calcularla (un porcentaje sin casas). */
+export function valorDeVisitas(cifras: CifrasDeVisitas | null, medida: MedidaDeVisitas): number | null {
+  if (cifras === null) return null;
+  return cifras[medida];
+}
+
+/**
+ * Cifra de casas para mostrar: «—» sin datos y en un porcentaje sin casas visitadas (no es un cero). Los porcentajes van enteros
+ * y con «%», como en el diseño (vista 32 · K).
+ */
+export function formatearVisitas(cifras: CifrasDeVisitas | null, medida: MedidaDeVisitas): string {
+  const valor = valorDeVisitas(cifras, medida);
+  if (valor === null) return "—";
+  return medida === "porcentajeRechazo" || medida === "porcentajeNoContesta"
+    ? `${Math.round(valor)}%`
+    : formatearEntero(valor);
+}
+
+/**
+ * Tendencia de una cifra de casas contra la del período anterior, como en el diseño (vista 32 · K): sin tendencia si alguno de
+ * los dos períodos no trabajó ni visitó (horas y visitas en 0) o si a alguno le falta la cifra; los porcentajes se comparan en
+ * puntos (de los enteros que se ven), el resto en porcentaje contra la base (sin base, o en 0, no hay contra qué calcular).
+ */
+export function tendenciaDeVisitas(
+  medida: MedidaDeVisitas,
+  actual: { cifras: CifrasDeVisitas | null; horas: Cifra },
+  base: { cifras: CifrasDeVisitas | null; horas: Cifra } | null,
+): Tendencia | null {
+  if (!base) return null;
+  const sinActividad = (x: { cifras: CifrasDeVisitas | null; horas: Cifra }) =>
+    !x.cifras || ((!x.horas.hayDatos || x.horas.valor === 0) && x.cifras.visitas === 0);
+  if (sinActividad(actual) || sinActividad(base)) return null;
+  const a = valorDeVisitas(actual.cifras, medida);
+  const b = valorDeVisitas(base.cifras, medida);
+  if (a === null || b === null) return null;
+  if (medida === "porcentajeRechazo" || medida === "porcentajeNoContesta") {
+    const puntos = Math.round(a) - Math.round(b);
+    if (puntos > 0) return { sentido: "sube", texto: `${puntos} pts` };
+    if (puntos < 0) return { sentido: "baja", texto: `${-puntos} pts` };
+    return { sentido: "igual", texto: "= 0 pts" };
+  }
+  if (b === 0) return null;
+  const porcentaje = Math.round((a / b - 1) * 100);
+  if (porcentaje > 0) return { sentido: "sube", texto: `${porcentaje}%` };
+  if (porcentaje < 0) return { sentido: "baja", texto: `${-porcentaje}%` };
+  return { sentido: "igual", texto: "= 0%" };
 }
 
 /** Último día con horas anterior a `antesDe`, o `null`. */

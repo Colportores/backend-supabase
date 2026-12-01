@@ -370,7 +370,17 @@ async function textosDeLaTabla(respuesta: Response): Promise<string[]> {
 }
 
 Deno.test("handler · el PDF sale con las columnas que se ven, en su orden; sin el parámetro, con todas", async () => {
-  const encabezados = ["HORAS", "PRESENTACIONES", "VENTAS", "MONTO"];
+  const encabezados = [
+    "HORAS",
+    "VISITAS",
+    "CASAS",
+    "PRESENTACIONES",
+    "% RECHAZO",
+    "% NO CONTESTA",
+    "VENTAS",
+    "BONIFICABLES",
+    "MONTO",
+  ];
   const { dependencias } = dependenciasDe(mundoConDatos());
 
   const todas = await manejar(pedidoDeInforme(VALIDO), dependencias);
@@ -382,7 +392,7 @@ Deno.test("handler · el PDF sale con las columnas que se ven, en su orden; sin 
   const textos = await textosDeLaTabla(algunas);
   assert(textos.includes("VENTAS") && textos.includes("HORAS"));
   assert(textos.indexOf("VENTAS") < textos.indexOf("HORAS"), "las columnas salen en el orden que se ven");
-  for (const e of ["PRESENTACIONES", "MONTO"]) assert(!textos.includes(e), `«${e}» no se ve: no sale`);
+  for (const e of ["PRESENTACIONES", "MONTO", "CASAS"]) assert(!textos.includes(e), `«${e}» no se ve: no sale`);
   assert(!textos.some((t) => t.includes("Todavía no disponibles")), "sin columnas sin armar no hay aviso");
   assertStringIncludes(textos.join("|"), "Ana Pérez");
 });
@@ -390,19 +400,56 @@ Deno.test("handler · el PDF sale con las columnas que se ven, en su orden; sin 
 Deno.test("handler · columnas conocidas que el informe todavía no arma se saltan; si no queda ninguna, salen todas", async () => {
   const { dependencias } = dependenciasDe(mundoConDatos());
 
-  const mezcla = await manejar(pedidoDeInforme({ ...VALIDO, columnas: ["casas", "monto", "visitas"] }), dependencias);
+  const mezcla = await manejar(
+    pedidoDeInforme({ ...VALIDO, columnas: ["porCobrar", "monto", "promedio"] }),
+    dependencias,
+  );
   assertEquals(mezcla.status, 200);
   const textosMezcla = await textosDeLaTabla(mezcla);
   assert(textosMezcla.includes("MONTO"));
-  for (const e of ["HORAS", "PRESENTACIONES", "VENTAS"]) assert(!textosMezcla.includes(e), e);
+  for (const e of ["HORAS", "PRESENTACIONES", "VENTAS", "CASAS"]) assert(!textosMezcla.includes(e), e);
   assert(
-    textosMezcla.some((t) => t === "Todavía no disponibles en el informe: CASAS, VISITAS"),
+    textosMezcla.some((t) => t === "Todavía no disponibles en el informe: % POR COBRAR, PROMEDIO"),
     "el pie de la tabla nombra lo que no sale",
   );
 
-  const ninguna = await manejar(pedidoDeInforme({ ...VALIDO, columnas: ["casas", "visitas"] }), dependencias);
+  const ninguna = await manejar(
+    pedidoDeInforme({ ...VALIDO, columnas: ["porCobrar", "diasTrabajados"] }),
+    dependencias,
+  );
   assertEquals(ninguna.status, 200);
   const textosNinguna = await textosDeLaTabla(ninguna);
-  for (const e of ["HORAS", "PRESENTACIONES", "VENTAS", "MONTO"]) assert(textosNinguna.includes(e), e);
-  assert(textosNinguna.some((t) => t === "Todavía no disponibles en el informe: CASAS, VISITAS"));
+  for (const e of ["HORAS", "CASAS", "PRESENTACIONES", "VENTAS", "MONTO"]) assert(textosNinguna.includes(e), e);
+  assert(textosNinguna.some((t) => t === "Todavía no disponibles en el informe: % POR COBRAR, DÍAS TRABAJADOS"));
+});
+
+Deno.test("handler · la casa que se rechazó el lunes y se entrevistó el jueves sale una sola vez, por su última visita (backend-supabase#331)", async () => {
+  // Ana, semana S2 (12/10): 5 visitas en 4 casas, y de esas 4, 1 quedó en rechazo (25 %) y 1 en «no contesta» (25 %): lo que la
+  // RPC calcula por semana; la función no lo recalcula sumando días.
+  const ana = colportorQueTrabaja(1, "Ana", "Pérez", "2026-10-05", "2026-10-20", {
+    casas: { semana: { "2026-10-05": [3, 3, 33.3, 0, 1], "2026-10-12": [5, 4, 25, 25, 2] } },
+  });
+  const { dependencias, pedidos } = dependenciasDe(
+    mundoVacio({ colportores: [ana], departamentos: { [uuid(10)]: "Rivera" } }),
+  );
+  const respuesta = await manejar(
+    pedidoDeInforme({
+      ...VALIDO,
+      columnas: ["casas", "visitas", "porcentajeRechazo", "porcentajeNoContesta", "bonificables"],
+    }),
+    dependencias,
+  );
+  assertEquals(respuesta.status, 200);
+  const textos = await textosDeLaTabla(respuesta);
+  for (const e of ["VISITAS", "CASAS", "% RECHAZO", "% NO CONTESTA", "BONIFICABLES"]) assert(textos.includes(e), e);
+  // El orden de la tabla es el del pedido; cada cifra va con su tendencia contra la S1 (porcentaje las cantidades, puntos los
+  // porcentajes: el rechazo de la S1 se ve 33 %, así que baja 8 puntos).
+  const cifras = textos.slice(textos.indexOf("Ana Pérez") + 1);
+  assertEquals(cifras.slice(0, 10), ["4", "33%", "5", "67%", "25%", "8 pts", "25%", "25 pts", "2", "100%"]);
+  assert(!textos.some((t) => t.includes("Todavía no disponibles")), "las cifras de casas ya se arman: sin aviso");
+  // La función pidió las cifras por semana, además de las filas por día.
+  const agrupaciones = pedidos.filter((p) => p.url.endsWith("/ventas_por_ciudad_y_colportor")).map((p) =>
+    JSON.parse(p.cuerpo).p_agrupar
+  );
+  assertEquals(agrupaciones, ["dia", "semana"]);
 });
