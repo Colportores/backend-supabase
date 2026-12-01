@@ -265,13 +265,13 @@ test('asegurarBucket crea el bucket si no existe', async () => {
     id: 'mapas',
     name: 'mapas',
     public: true,
-    file_size_limit: BUCKET.file_size_limit,
+    file_size_limit: 52_428_800,
     allowed_mime_types: [...BUCKET.allowed_mime_types],
   });
 });
 
 test('asegurarBucket no toca un bucket que ya está bien, y corrige el que difiere', async () => {
-  const igual = { id: 'mapas', public: true, file_size_limit: BUCKET.file_size_limit, allowed_mime_types: [...BUCKET.allowed_mime_types].reverse() };
+  const igual = { id: 'mapas', public: true, file_size_limit: 52_428_800, allowed_mime_types: [...BUCKET.allowed_mime_types].reverse() };
   const a = fetchFalso(() => json(igual));
   assert.equal(await cliente(a.fn).asegurarBucket(BUCKET), 'igual');
   assert.equal(a.llamadas.length, 1);
@@ -282,10 +282,10 @@ test('asegurarBucket no toca un bucket que ya está bien, y corrige el que difie
   assert.equal(JSON.parse(privado.llamadas[1].body).public, true);
 });
 
-test('el bucket es público, de 2 GiB, y solo acepta lo que se publica', () => {
+test('el bucket es público, de 50 MiB, y solo acepta lo que se publica', () => {
   assert.equal(BUCKET.id, 'mapas');
   assert.equal(BUCKET.public, true);
-  assert.equal(BUCKET.file_size_limit, 2 * 1024 ** 3);
+  assert.equal(BUCKET.file_size_limit, 50 * 1024 * 1024);
   for (const ruta of ['a.pmtiles', 'a.json', 'a.pbf', 'a.png', 'OFL.txt']) {
     assert.ok(BUCKET.allowed_mime_types.includes(tipoDe(ruta)), ruta);
   }

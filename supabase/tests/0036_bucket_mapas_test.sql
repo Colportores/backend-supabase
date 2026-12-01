@@ -1,5 +1,5 @@
--- pgTAP · migraciones 0029 y 0210 (backend-supabase#42 y #68, decisiones de Cristian del 06/10 y del 23/10): el bucket
--- `mapas` es público (se lee por URL sin login), tiene el tope de 2 GiB por archivo (0210, con Pro) y solo acepta los tipos de
+-- pgTAP · migración 0029 (backend-supabase#42, decisión de Cristian del 06/10): el bucket `mapas` es
+-- público (se lee por URL sin login), tiene el tope de 50 MiB del plan Free y solo acepta los tipos de
 -- archivo que se publican; y NADIE más que la clave de servicio puede listar, subir, pisar ni borrar
 -- objetos (ni `anon` ni `authenticated`: no hay políticas sobre storage.objects que los habiliten).
 --
@@ -46,8 +46,8 @@ select is(
 
 select is(
   (select file_size_limit from storage.buckets where id = 'mapas'),
-  2147483648::bigint,
-  'el tope por archivo es 2 GiB (0210, con el plan Pro): un departamento o todo Uruguay en un solo archivo'
+  52428800::bigint,
+  'el tope por archivo es 50 MiB, el del plan Free'
 );
 
 select is(

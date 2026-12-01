@@ -1,18 +1,14 @@
 // Cómo tiene que estar el bucket `mapas`. La misma definición está en tres lados y
 // tiles/test/bucket.test.mjs comprueba que dicen lo mismo:
-//   - supabase/migrations/…_0029_bucket_mapas.sql y …_0210_el_bucket_mapas_acepta_archivos_de_hasta_2_gib.sql
-//     (el proyecto hosteado, por `db push`: la 0029 lo crea, la 0210 le sube el tope)
+//   - supabase/migrations/20261006090000_0029_bucket_mapas.sql (el proyecto hosteado, por `db push`)
 //   - supabase/config.toml, [storage.buckets.mapas]            (el Supabase local)
 //   - esto, que `asegurarBucket()` usa en la primera publicación si el bucket todavía no existe.
 
 export const BUCKET = Object.freeze({
   id: 'mapas',
   public: true,
-  /**
-   * 2 GiB: el mapa más grande es un departamento o todo Uruguay, en un solo archivo (decisión de Cristian del 23/10,
-   * «Tope Pro», backend-supabase#68; con el plan Pro). El tope por nivel (50 MB zona y ciudad) lo pone el publicador.
-   */
-  file_size_limit: 2_147_483_648,
+  /** 50 MiB: el tope de archivo del plan Free de Supabase. */
+  file_size_limit: 52_428_800,
   allowed_mime_types: Object.freeze([
     'application/json', // catalogo.json, estilo, índices de sprites
     'application/octet-stream', // .pmtiles
