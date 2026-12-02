@@ -10,7 +10,7 @@ select is((select string_agg(right(id::text, 2) || '=' || numero, ',' order by n
 select is((select count(*)::int
              from public.pedido_casa_editora p
              join public.prueba_0130_pedido s using (id)
-            where to_jsonb(p) - 'numero' - 'despachado_en' - 'recibido_en' - 'monto_faltante' - 'monto_descontado' - 'faltante_decision' - 'faltante_decidido_por' - 'faltante_decidido_en'
+            where to_jsonb(p) - 'numero' - 'despachado_en' - 'recibido_en' - 'monto_faltante' - 'monto_descontado' - 'faltante_decision' - 'faltante_decidido_por' - 'faltante_decidido_en' - 'monto_llegado_tarde' - 'monto_devuelto'
                   is distinct from to_jsonb(s)), 0,
           'idénticos en todas sus columnas de antes, sync_version y xmin_w incluidos');
 select is((select sync_version from public.pedido_casa_editora where id = '01920000-0000-7000-8000-000000013003'),
