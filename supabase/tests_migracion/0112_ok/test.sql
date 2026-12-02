@@ -15,7 +15,7 @@ select is((select count(*)::int from public.pedido_casa_editora p join public.pr
 select is((select sync_version from public.pedido_casa_editora where id = '01920000-0000-7000-8000-000000011203'),
           1::bigint, 'el corregido conserva su versión de sync');
 select is((select count(*)::int from public.pedido_item i join public.prueba_0112_pedido_item s using (id)
-            where to_jsonb(i) - 'cantidad_autorizada' - 'cantidad_recibida_tarde' - 'falta_llegar' is distinct from to_jsonb(s)), 0,
+            where to_jsonb(i) - 'cantidad_autorizada' - 'cantidad_recibida_tarde' - 'falta_llegar' - 'recibido_tarde_en' is distinct from to_jsonb(s)), 0,
           'las 4 líneas, idénticas');
 
 -- --- las columnas nuevas nacen en null -------------------------------------------------------

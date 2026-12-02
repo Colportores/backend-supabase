@@ -370,7 +370,7 @@ select is((select proargnames from pg_proc where oid = 'public.pedidos_de_campan
           'pedidos_de_campania: parámetros y columnas (0204 suma el límite al final, 0216 lo recibido y lo que no llegó, 0217 lo que llegó tarde)');
 select is((select proargnames from pg_proc where oid = 'public.pedido_lineas(uuid)'::regprocedure),
           array['p_pedido_id','producto_id','producto_nombre','cantidad','cantidad_autorizada',
-                'precio_unitario','subtotal','subtotal_autorizado','stock','cantidad_recibida','cantidad_recibida_tarde','falta_llegar'],
+                'precio_unitario','subtotal','subtotal_autorizado','stock','cantidad_recibida','cantidad_recibida_tarde','falta_llegar','recibido_tarde_en'],
           'pedido_lineas: parámetros y columnas (0216 suma lo recibido al final, 0217 lo que llegó tarde)');
 select is((select proargnames from pg_proc where oid = 'public.pedido_contexto(uuid)'::regprocedure),
           array['p_pedido_id','numero','colportor_id','nombre','apellido','estado','monto_total','monto_autorizado',
@@ -521,9 +521,9 @@ select is(pg_temp.fila('cd') ->> 'unidades', '6', 'ni sus unidades: 6');
 -- 4. Las líneas
 -- ============================================================================
 select is((select jsonb_agg(l - 'producto_id' order by o) from jsonb_array_elements(pg_temp.lineas(pg_temp.u('a1'), 'c1')) with ordinality t(l, o)),
-          '[{"stock":-2,"cantidad":2,"subtotal":5000,"precio_unitario":2500,"producto_nombre":"Libro Dos","subtotal_autorizado":5000,"cantidad_autorizada":null,"cantidad_recibida":null,"cantidad_recibida_tarde":null,"falta_llegar":null},
-            {"stock":5,"cantidad":4,"subtotal":6000,"precio_unitario":1500,"producto_nombre":"Libro Uno","subtotal_autorizado":6000,"cantidad_autorizada":null,"cantidad_recibida":null,"cantidad_recibida_tarde":null,"falta_llegar":null},
-            {"stock":0,"cantidad":10,"subtotal":2000,"precio_unitario":200,"producto_nombre":"Revista Uno","subtotal_autorizado":2000,"cantidad_autorizada":null,"cantidad_recibida":null,"cantidad_recibida_tarde":null,"falta_llegar":null}]'::jsonb,
+          '[{"stock":-2,"cantidad":2,"subtotal":5000,"precio_unitario":2500,"producto_nombre":"Libro Dos","subtotal_autorizado":5000,"cantidad_autorizada":null,"cantidad_recibida":null,"cantidad_recibida_tarde":null,"falta_llegar":null,"recibido_tarde_en":null},
+            {"stock":5,"cantidad":4,"subtotal":6000,"precio_unitario":1500,"producto_nombre":"Libro Uno","subtotal_autorizado":6000,"cantidad_autorizada":null,"cantidad_recibida":null,"cantidad_recibida_tarde":null,"falta_llegar":null,"recibido_tarde_en":null},
+            {"stock":0,"cantidad":10,"subtotal":2000,"precio_unitario":200,"producto_nombre":"Revista Uno","subtotal_autorizado":2000,"cantidad_autorizada":null,"cantidad_recibida":null,"cantidad_recibida_tarde":null,"falta_llegar":null,"recibido_tarde_en":null}]'::jsonb,
           'las líneas por nombre, con el costo, los subtotales y el stock del colportor (negativo tal cual; el renglón dado de baja, cero)');
 select is(jsonb_array_length(pg_temp.lineas(pg_temp.u('a1'), 'cd')), 2, 'las líneas dadas de baja no salen');
 select is((pg_temp.lineas(pg_temp.u('a1'), 'c2') -> 0 ->> 'cantidad_autorizada'), '1', 'lo autorizado de una línea sale tal cual');

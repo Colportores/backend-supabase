@@ -35,9 +35,9 @@ select is((select count(*)::int from public.pedido_casa_editora p join public.pr
 select is((select count(*)::int from public.pedido_casa_editora where coalesce(monto_llegado_tarde, monto_devuelto) is not null), 0,
           'y las columnas nuevas quedan vacías');
 select is((select count(*)::int from public.pedido_item i join public.prueba_0217_item s using (id)
-            where to_jsonb(i) - 'cantidad_recibida_tarde' - 'falta_llegar' is distinct from to_jsonb(s)), 0,
+            where to_jsonb(i) - 'cantidad_recibida_tarde' - 'falta_llegar' - 'recibido_tarde_en' is distinct from to_jsonb(s)), 0,
           'las líneas quedaron idénticas salvo las columnas nuevas');
-select is((select count(*)::int from public.pedido_item where coalesce(cantidad_recibida_tarde, falta_llegar) is not null), 0,
+select is((select count(*)::int from public.pedido_item where coalesce(cantidad_recibida_tarde, falta_llegar) is not null or recibido_tarde_en is not null), 0,
           'que quedan vacías (lo contado antes no se reconstruye)');
 select is((select count(*)::int from public.movimiento_stock m left join public.prueba_0217_movimiento s using (id)
             where s.id is null), 0, 'no se inventan movimientos de stock');

@@ -9,12 +9,16 @@
 --
 -- ## Qué sube el teléfono
 --
---   Una `update` de `pedido_item` por línea: `{ id, cantidad_recibida_tarde }`. Es el TOTAL de lo que llegó después de la
+--   Una `update` de `pedido_item` por línea: `{ id, cantidad_recibida_tarde, recibido_tarde_en }`. Es el TOTAL de lo que llegó después de la
 --   primera recepción (no lo de esta vez): la colportora ve «Falta llegar: N», anota cuántos llegaron hoy y el
 --   teléfono manda lo que ya había llegado más eso. Un total y no un incremento, igual que la primera recepción: un
 --   reintento (o dos teléfonos de la misma persona) no suma dos veces. Va sin comparar `sync_version` (como confirmar
 --   lo recibido, 0216): la confirmación es de la colportora y un `conflict` no se reintenta. El pedido no se vuelve a
---   subir: ya está RECIBIDO y no cambia de estado.
+--   subir: ya está RECIBIDO y no cambia de estado. `recibido_tarde_en` es la hora del teléfono en que la colportora
+--   confirmó (decisión del agente de decisiones, 02/12, por coherencia con `recibido_en`, mapa §2): opcional, con la misma
+--   validación (`RC004`: ni más de 5 minutos en el futuro ni anterior al despacho; sin tope contra la hora en que sube).
+--   Sin ella vale la hora del servidor. Un reintento con el mismo total no la cambia; un total mayor guarda la hora de esa
+--   confirmación (la de la última llegada).
 --
 -- ## Lo que valida el servidor (todo mensaje dice qué hacer)
 --
@@ -26,6 +30,7 @@
 --     ser parcial (llega 1 de 2) y lo que sigue faltando queda como estaba;
 --   · lo que llegó después no se baja ni se borra (42501, «después no se cambia»); con el mismo total es un éxito
 --     idempotente;
+--   · la hora `recibido_tarde_en`, si viene, creíble (`RC004`);
 --   · `cantidad_recibida_tarde` y `cantidad_recibida` no cambian en la misma `update` (42501).
 --
 -- ## Qué hace el servidor
@@ -33,7 +38,8 @@
 --   · `falta_llegar` de la línea = despachado − recibido − llegado tarde (null mientras la línea no está contada): lo
 --     mantiene el servidor y baja por el pull («Falta llegar: N»);
 --   · suma lo que llegó ahora (la diferencia con el total anterior) al `stock` de la colportora y deja un
---     `movimiento_stock` `ENTRADA_PEDIDO` por esa cantidad, sin tocar los movimientos de la primera recepción;
+--     `movimiento_stock` `ENTRADA_PEDIDO` por esa cantidad, con la hora de `recibido_tarde_en`, sin tocar los movimientos de
+--     la primera recepción;
 --   · `monto_llegado_tarde` del pedido = Σ llegado tarde × `precio_unitario`: lo que ya llegó de lo que faltó (el
 --     `monto_faltante` de la primera recepción NO cambia: es lo que faltó entonces); lo que sigue faltando es
 --     `monto_faltante − monto_llegado_tarde`;
@@ -60,24 +66,24 @@
 --
 --   · `pedidos_de_campania`: `monto_llegado_tarde`, `monto_devuelto`, `monto_por_llegar` y `unidades_por_llegar` (solo
 --     en RECIBIDO); `unidades_recibidas` ahora incluye lo que llegó tarde;
---   · `pedido_lineas`: `cantidad_recibida_tarde` y `falta_llegar` de cada línea.
+--   · `pedido_lineas`: `cantidad_recibida_tarde`, `falta_llegar` y `recibido_tarde_en` («Llegó» con esa fecha) de cada línea.
 --   Las dos cambian el tipo de retorno: drop + create con los privilegios de antes.
 --
 -- ## Códigos para el teléfono (INVALID como el resto, sin tumbar el lote)
 --
---   RC005: todavía no hay nada que cerrar de este pedido (no está recibido, la línea no estaba contada o la coordinadora
+--   RC004 (existente) también para la hora `recibido_tarde_en` no creíble. RC005: todavía no hay nada que cerrar de este pedido (no está recibido, la línea no estaba contada o la coordinadora
 --   no decidió qué hacer con lo que faltó). RC003 se reutiliza: más de lo que faltaba de la línea. Se suma a la lista de
 --   `sync.aplicar_job`.
 --
 -- ## Los datos
 --
--- Solo suma: tres columnas opcionales en `pedido_item`/`pedido_casa_editora` (ninguna fila cambia; las líneas contadas antes
+-- Solo suma: cuatro columnas opcionales en `pedido_item`/`pedido_casa_editora` (ninguna fila cambia; las líneas contadas antes
 -- de esta migración tienen `falta_llegar` vacía hasta que cambien, los datos son de prueba y no se reconstruyen), triggers y
 -- funciones. Lo prueba supabase/tests_migracion/0217_ok.
 --
 -- ## Para otros repos
 --
---   · front-colportores-mobile: «Falta llegar: N» por línea (`falta_llegar`), sube `cantidad_recibida_tarde` (el total) de las
+--   · front-colportores-mobile: «Falta llegar: N» por línea (`falta_llegar`), sube `cantidad_recibida_tarde` (el total) y `recibido_tarde_en` de las
 --     líneas del pedido RECIBIDO con decisión; baja `monto_llegado_tarde` y `monto_devuelto` del pedido.
 --   · front-coordinadores-web: la diferencia cerrada (`pedidos_de_campania`, `pedido_lineas`).
 --   · docs-organizacion: esquema-datos.md y contrato-sync-engine.md («Sin publicar»: columnas, RC005, orden del lote).
@@ -91,6 +97,7 @@
 
 alter table public.pedido_item
   add column cantidad_recibida_tarde integer,
+  add column recibido_tarde_en       timestamptz,
   add column falta_llegar            integer;
 
 alter table public.pedido_item
@@ -117,6 +124,10 @@ comment on column public.pedido_item.cantidad_recibida_tarde is
   'El TOTAL de lo que llegó después de la primera recepción (0217, decisión «Llegó tarde» de Cristian, 02/12): lo manda el '
   'teléfono de la dueña, de 0 a lo que faltó de la línea (despachado − cantidad_recibida), solo si el pedido está RECIBIDO y la '
   'coordinadora ya decidió qué hacer con lo que faltó. No baja nunca. null = no llegó nada después.';
+comment on column public.pedido_item.recibido_tarde_en is
+  'Cuándo la colportora confirmó lo que llegó tarde de la línea (0217, decisión del 02/12): la hora de su teléfono, validada '
+  '(RC004: ni futura ni anterior al despacho), o la del servidor si no la mandó; la de la última llegada. Es la fecha del '
+  'movimiento de stock y el «Llegó» del panel. null = no llegó nada después.';
 comment on column public.pedido_item.falta_llegar is
   'Lo que todavía falta llegar de la línea (0217): despachado − cantidad_recibida − cantidad_recibida_tarde; null mientras '
   'la línea no está contada. Lo mantiene el servidor; baja al teléfono por el pull («Falta llegar: N»).';
@@ -150,6 +161,18 @@ language plpgsql
 set search_path = ''
 as $$
 begin
+  -- La hora de lo que llegó tarde: solo cambia cuando el total sube (la que manda el teléfono, o la del servidor si no la
+  -- mandó o repite la anterior); en cualquier otro cambio queda la que había (un reintento con otra hora deja la primera).
+  if tg_op = 'UPDATE' then
+    if coalesce(new.cantidad_recibida_tarde, 0) > coalesce(old.cantidad_recibida_tarde, 0) then
+      if new.recibido_tarde_en is null or new.recibido_tarde_en is not distinct from old.recibido_tarde_en then
+        new.recibido_tarde_en := now();
+      end if;
+    else
+      new.recibido_tarde_en := old.recibido_tarde_en;
+    end if;
+  end if;
+
   if new.cantidad_recibida is null then
     new.falta_llegar := null;
   else
@@ -162,7 +185,8 @@ $$;
 
 comment on function public.tg_pedido_item_falta_llegar() is
   'BEFORE INSERT OR UPDATE de pedido_item (0217): falta_llegar = despachado − cantidad_recibida − cantidad_recibida_tarde '
-  '(null mientras la línea no está contada). Por todo camino.';
+  '(null mientras la línea no está contada) y recibido_tarde_en (la hora de la última llegada: la del teléfono o, si no la '
+  'mandó, la del servidor; solo cambia cuando el total sube). Por todo camino.';
 
 revoke all on function public.tg_pedido_item_falta_llegar() from public, anon, authenticated, service_role;
 
@@ -227,6 +251,7 @@ declare
   v_motivo     text;
   v_despachada integer;
   v_faltaba    integer;
+  v_despacho   timestamptz;
 begin
   if current_user not in ('authenticated', 'anon') then
     return new;
@@ -270,6 +295,15 @@ begin
     if old.cantidad_recibida is null then
       raise exception 'Este producto no estaba contado en lo que recibiste, así que no hay nada que haya llegado tarde. Avisale a tu coordinador.'
         using errcode = 'RC005';
+    end if;
+
+    -- La hora que el teléfono dice (0217, mapa §2, como recibido_en): creíble o RC004. Sin tope contra la hora en que sube.
+    if new.recibido_tarde_en is not null and new.recibido_tarde_en is distinct from old.recibido_tarde_en then
+      select p.despachado_en into v_despacho from public.pedido_casa_editora p where p.id = old.pedido_id;
+      if new.recibido_tarde_en > now() + interval '5 minutes' or new.recibido_tarde_en < v_despacho then
+        raise exception 'La hora en que confirmaste lo que llegó no es válida (no puede ser futura ni anterior al despacho del pedido). Revisá la fecha y la hora de tu teléfono y volvé a confirmar.'
+          using errcode = 'RC004';
+      end if;
     end if;
 
     v_faltaba := coalesce(old.cantidad_autorizada, old.cantidad) - old.cantidad_recibida;
@@ -317,7 +351,7 @@ comment on function public.tg_pedido_item_recibido_del_cliente() is
   'línea de su pedido DESPACHADO (RC001 si ya no lo está), de 0 a lo despachado (RC003 si pasa; 23514 si es negativa), '
   'una sola vez (42501 si ya estaba confirmada con otra cantidad; con la misma es idempotente); o, después, el total de lo '
   'que llegó tarde (cantidad_recibida_tarde) de una línea de su pedido RECIBIDO con la decisión de lo que faltó ya tomada '
-  '(RC005 si no), de 0 a lo que faltó de la línea (RC003 si pasa; 23514 si es negativo), sin bajar (42501). Nada más '
+  '(RC005 si no), con una hora de llegada creíble si la manda (RC004), de 0 a lo que faltó de la línea (RC003 si pasa; 23514 si es negativo), sin bajar (42501). Nada más '
   'cambia. El servidor no pasa por acá.';
 
 -- El alta de una línea ignora lo que llegó tarde (la fija el servidor en null): el motor puede mandar la fila entera.
@@ -329,13 +363,14 @@ as $$
 begin
   if current_user in ('authenticated', 'anon') then
     new.cantidad_recibida_tarde := null;
+    new.recibido_tarde_en := null;
   end if;
   return new;
 end;
 $$;
 
 comment on function public.tg_pedido_item_alta_sin_lo_que_llego_tarde() is
-  'BEFORE INSERT de pedido_item, solo para authenticated (0217): cantidad_recibida_tarde se ignora en el alta (solo se manda al '
+  'BEFORE INSERT de pedido_item, solo para authenticated (0217): cantidad_recibida_tarde y recibido_tarde_en se ignoran en el alta (solo se manda al '
   'confirmar lo que llegó tarde de un pedido recibido).';
 
 revoke all on function public.tg_pedido_item_alta_sin_lo_que_llego_tarde() from public, anon, authenticated, service_role;
@@ -344,8 +379,8 @@ create trigger pedido_item_alta_sin_lo_que_llego_tarde
   before insert on public.pedido_item
   for each row execute function public.tg_pedido_item_alta_sin_lo_que_llego_tarde();
 
-grant insert (cantidad_recibida_tarde) on public.pedido_item to authenticated;
-grant update (cantidad_recibida_tarde) on public.pedido_item to authenticated;
+grant insert (cantidad_recibida_tarde, recibido_tarde_en) on public.pedido_item to authenticated;
+grant update (cantidad_recibida_tarde, recibido_tarde_en) on public.pedido_item to authenticated;
 
 -- ----------------------------------------------------------------------------
 -- 4. Lo que llegó tarde entra al stock y, si estaba descontado, vuelve a la deuda
@@ -394,7 +429,7 @@ begin
         deleted_at = null;
 
   insert into public.movimiento_stock (usuario_id, producto_id, tipo, cantidad, fecha, pedido_id)
-  values (v_pedido.colportor_id, new.producto_id, 'ENTRADA_PEDIDO', v_delta, now(), v_pedido.id);
+  values (v_pedido.colportor_id, new.producto_id, 'ENTRADA_PEDIDO', v_delta, coalesce(new.recibido_tarde_en, now()), v_pedido.id);
 
   update public.pedido_casa_editora pe
      set monto_llegado_tarde = coalesce(pe.monto_llegado_tarde, 0) + v_valor,
@@ -420,7 +455,7 @@ $$;
 
 comment on function public.tg_pedido_item_llego_tarde() is
   'AFTER UPDATE OF cantidad_recibida_tarde de pedido_item (0217): suma la diferencia con el total anterior al stock de la '
-  'colportora (movimiento ENTRADA_PEDIDO + stock), suma su valor a pedido_casa_editora.monto_llegado_tarde y, si la '
+  'colportora (movimiento ENTRADA_PEDIDO con la hora recibido_tarde_en + stock), suma su valor a pedido_casa_editora.monto_llegado_tarde y, si la '
   'diferencia estaba DESCONTADA, lo devuelve a cuenta_colportor.deuda_total y a monto_devuelto (sin borrar el descuento); '
   'deja el evento pedido_faltante_llego o pedido_faltante_devuelto_a_la_deuda. DEFINER.';
 
@@ -1176,7 +1211,8 @@ create function public.pedido_lineas(p_pedido_id uuid)
 returns table (producto_id uuid, producto_nombre text,
                cantidad integer, cantidad_autorizada integer, precio_unitario bigint,
                subtotal bigint, subtotal_autorizado bigint, stock integer,
-               cantidad_recibida integer, cantidad_recibida_tarde integer, falta_llegar integer)
+               cantidad_recibida integer, cantidad_recibida_tarde integer, falta_llegar integer,
+               recibido_tarde_en timestamptz)
 language plpgsql
 volatile
 security definer
@@ -1198,7 +1234,8 @@ begin
            coalesce(st.cantidad_disponible, 0),
            it.cantidad_recibida,
            it.cantidad_recibida_tarde,
-           it.falta_llegar
+           it.falta_llegar,
+           it.recibido_tarde_en
       from public.pedido_item it
       join public.producto pr on pr.id = it.producto_id
       left join public.stock st
@@ -1214,8 +1251,8 @@ comment on function public.pedido_lineas(uuid) is
   'Vista 35, HU-STK-003 (0112, 0198, 0216, 0217): las líneas del pedido con su costo unitario de la casa editora (la foto de '
   'precio_base_compra al pedir), lo pedido, lo autorizado (null = lo pedido), los subtotales, el stock que '
   'el colportor tiene hoy de ese producto (puede ser negativo, tal cual) y, al final, lo que confirmó recibir de la línea '
-  '(cantidad_recibida; null = todavía sin contar), lo que llegó después (cantidad_recibida_tarde) y lo que todavía falta '
-  'llegar (falta_llegar). Errores: 42501 sin permiso; PE001 si el pedido no existe.';
+  '(cantidad_recibida; null = todavía sin contar), lo que llegó después (cantidad_recibida_tarde), lo que todavía falta '
+  'llegar (falta_llegar) y cuándo llegó (recibido_tarde_en). Errores: 42501 sin permiso; PE001 si el pedido no existe.';
 
 revoke all on function public.pedido_lineas(uuid)
   from public, anon, authenticated, service_role;

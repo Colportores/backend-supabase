@@ -155,6 +155,8 @@ insert into public.pedido_item (id, pedido_id, producto_id, cantidad, cantidad_a
   (pg_temp.u('e7'), pg_temp.u('a6'), pg_temp.u('d3'), 5, null, 5, 100),
   (pg_temp.u('e9'), pg_temp.u('a7'), pg_temp.u('d3'), 1, null, null, 100),
   (pg_temp.u('ea'), pg_temp.u('a9'), pg_temp.u('d1'), 3, null, 0, 1500);
+-- a2 salió hace dos días (un pedido que se carga ya recibido no pasa por la transición: la marca se pone a mano).
+update public.pedido_casa_editora set despachado_en = now() - interval '2 days' where id = pg_temp.u('a2');
 -- La deuda de b1 es la suma de sus pedidos autorizados, descontado lo que se descontó.
 insert into public.cuenta_colportor (usuario_id, deuda_total, dinero_por_cobrar)
 select pg_temp.u('b1'),
@@ -165,7 +167,7 @@ select pg_temp.u('b1'),
 -- ---------------------------------------------------------------------------
 -- 1. La forma
 -- ---------------------------------------------------------------------------
-select has_column('public', 'pedido_item', c, 'pedido_item.' || c) from unnest(array['cantidad_recibida_tarde', 'falta_llegar']) c;
+select has_column('public', 'pedido_item', c, 'pedido_item.' || c) from unnest(array['cantidad_recibida_tarde', 'recibido_tarde_en', 'falta_llegar']) c;
 select has_column('public', 'pedido_casa_editora', c, 'pedido_casa_editora.' || c)
   from unnest(array['monto_llegado_tarde', 'monto_devuelto']) c;
 select has_trigger('public', 'pedido_item', 'pedido_item_llego_tarde', 'trigger que suma al stock lo que llegó tarde');
@@ -181,6 +183,8 @@ select is(has_function_privilege('anon', 'public.pedido_no_acepta_lo_que_llego_t
           'el ayudante de la línea no lo ejecuta anon');
 select is(has_column_privilege('authenticated', 'public.pedido_item', 'cantidad_recibida_tarde', 'update'), true,
           'la dueña actualiza cantidad_recibida_tarde de la línea');
+select is(has_column_privilege('authenticated', 'public.pedido_item', 'recibido_tarde_en', 'update'), true,
+          'y la hora de la llegada (la manda el teléfono)');
 select is(has_column_privilege('authenticated', 'public.pedido_item', 'falta_llegar', 'update'), false, 'y no falta_llegar');
 select is(has_column_privilege('authenticated', 'public.pedido_casa_editora', 'monto_llegado_tarde', 'update'), false,
           'ni lo llegado tarde del pedido');
@@ -202,6 +206,10 @@ select pg_temp.actuar_como_servidor();
 select is(pg_temp.linea(pg_temp.u('e2')), '2/1/1', 'la línea: contó 2, llegó 1 después, falta llegar 1');
 select is(pg_temp.stock(pg_temp.u('b1'), pg_temp.u('d2')), '1', 'la revista entra al stock de la colportora');
 select is(pg_temp.entradas(pg_temp.u('a1')), '1', 'con un movimiento de entrada por lo que llegó');
+select is((select abs(extract(epoch from now() - recibido_tarde_en)) < 5 from public.pedido_item where id = pg_temp.u('e2')), true,
+          'sin hora del teléfono, la de la llegada es la del servidor');
+select is((select count(*)::int from public.movimiento_stock m join public.pedido_item i on i.id = pg_temp.u('e2')
+            where m.pedido_id = pg_temp.u('a1') and m.fecha = i.recibido_tarde_en), 1, 'y el movimiento de stock lleva esa hora');
 select is(pg_temp.pedido(pg_temp.u('a1')), 'RECIBIDO/5500/ESPERAR/-/2000/-',
           'el pedido: lo que faltó no cambia, llegaron 2000 (1 × 2000), nada devuelto');
 select is(pg_temp.deuda(pg_temp.u('b1')), 59600::bigint, 'la deuda ya estaba cargada y no cambia');
@@ -213,22 +221,37 @@ select is((select (metadata ->> 'unidades') || '/' || (metadata ->> 'monto_llega
 select pg_temp.actuar_como(pg_temp.u('b1'));
 select is(pg_temp.push1(pg_temp.op('01'), 'pedido_item', 'update', pg_temp.tarde(pg_temp.u('e2'), 1), 999) ->> 'outcome',
           'duplicate', 'el mismo client_op_id: duplicate');
-select is(pg_temp.push1(pg_temp.op('02'), 'pedido_item', 'update', pg_temp.tarde(pg_temp.u('e2'), 1)) ->> 'outcome',
-          'accepted', 'el mismo total con otro client_op_id: éxito idempotente');
+select is(pg_temp.push1(pg_temp.op('02'), 'pedido_item', 'update',
+                        pg_temp.tarde(pg_temp.u('e2'), 1) || jsonb_build_object('recibido_tarde_en', now() - interval '1 day')) ->> 'outcome',
+          'accepted', 'el mismo total con otro client_op_id y otra hora: éxito idempotente');
 select pg_temp.actuar_como_servidor();
+select is((select abs(extract(epoch from now() - recibido_tarde_en)) < 5 from public.pedido_item where id = pg_temp.u('e2')), true,
+          'y la hora queda la primera');
 select is(pg_temp.stock(pg_temp.u('b1'), pg_temp.u('d2')), '1', 'no suma dos veces');
 select is(pg_temp.entradas(pg_temp.u('a1')), '1', 'ni deja otro movimiento');
 
 select pg_temp.actuar_como(pg_temp.u('b1'));
-select is(pg_temp.push1(pg_temp.op('03'), 'pedido_item', 'update', pg_temp.tarde(pg_temp.u('e2'), 2)) ->> 'outcome',
-          'accepted', 'llega el segundo de la revista (el total pasa de 1 a 2)');
+select is(pg_temp.push1(pg_temp.op('03'), 'pedido_item', 'update',
+                        pg_temp.tarde(pg_temp.u('e2'), 2) || jsonb_build_object('recibido_tarde_en', now() - interval '3 hours')) ->> 'outcome',
+          'accepted', 'llega el segundo de la revista (el total pasa de 1 a 2), con la hora de su teléfono (hace 3 h)');
 select pg_temp.actuar_como_servidor();
+select is((select abs(extract(epoch from (now() - interval '3 hours') - recibido_tarde_en)) < 5 from public.pedido_item where id = pg_temp.u('e2')),
+          true, 'la línea guarda la hora de la última llegada');
+select is((select count(*)::int from public.movimiento_stock m join public.pedido_item i on i.id = pg_temp.u('e2')
+            where m.pedido_id = pg_temp.u('a1') and m.fecha = i.recibido_tarde_en), 1, 'el movimiento nuevo lleva esa hora y el anterior queda con la suya');
 select is(pg_temp.linea(pg_temp.u('e2')), '2/2/0', 'la línea ya no tiene nada por llegar');
 select is(pg_temp.stock(pg_temp.u('b1'), pg_temp.u('d2')), '2', 'el stock suma solo la diferencia (1 + 1)');
 select is(pg_temp.entradas(pg_temp.u('a1')), '1,1', 'un movimiento por cada vez, sin tocar los anteriores');
 select is(pg_temp.pedido(pg_temp.u('a1')), 'RECIBIDO/5500/ESPERAR/-/4000/-', 'llegaron 4000 de los 5500 que faltaron');
 
 select pg_temp.actuar_como(pg_temp.u('b1'));
+select is(pg_temp.push1(pg_temp.op('0f'), 'pedido_item', 'update',
+                        pg_temp.tarde(pg_temp.u('e1'), 1) || jsonb_build_object('recibido_tarde_en', now() + interval '1 hour')) ->> 'code',
+          'RC004', 'una hora de llegada futura: invalid RC004');
+select is(pg_temp.mensaje_de($$ update public.pedido_item set cantidad_recibida_tarde = 1, recibido_tarde_en = now() + interval '1 day'
+                               where id = '01920000-0000-7000-8000-0000000035e1' $$),
+          'La hora en que confirmaste lo que llegó no es válida (no puede ser futura ni anterior al despacho del pedido). Revisá la fecha y la hora de tu teléfono y volvé a confirmar.',
+          'con el aviso de qué hacer');
 select is(pg_temp.push1(pg_temp.op('04'), 'pedido_item', 'update', pg_temp.tarde(pg_temp.u('e1'), 1)) ->> 'outcome',
           'accepted', 'llega el libro que faltaba (1 de 1)');
 select pg_temp.actuar_como_servidor();
@@ -308,9 +331,15 @@ select is(pg_temp.error_de($$ update public.pedido_item set cantidad_recibida_ta
 -- 4. Una diferencia DESCONTADA: lo que llega vuelve a la deuda y el descuento queda
 -- ---------------------------------------------------------------------------
 select pg_temp.actuar_como(pg_temp.u('b1'));
-select is(pg_temp.push1(pg_temp.op('20'), 'pedido_item', 'update', pg_temp.tarde(pg_temp.u('e3'), 1)) ->> 'outcome',
-          'accepted', 'llega 1 de los 2 libros que se habían descontado');
+select is(pg_temp.push1(pg_temp.op('1f'), 'pedido_item', 'update',
+                        pg_temp.tarde(pg_temp.u('e3'), 1) || jsonb_build_object('recibido_tarde_en', now() - interval '5 days')) ->> 'code',
+          'RC004', 'una hora de llegada anterior al despacho (salió hace 2 días): invalid RC004');
+select is(pg_temp.push1(pg_temp.op('20'), 'pedido_item', 'update',
+                        pg_temp.tarde(pg_temp.u('e3'), 1) || jsonb_build_object('recibido_tarde_en', now() - interval '1 day')) ->> 'outcome',
+          'accepted', 'llega 1 de los 2 libros que se habían descontado, con la hora de ayer (sube un día después)');
 select pg_temp.actuar_como_servidor();
+select is((select abs(extract(epoch from (now() - interval '1 day') - recibido_tarde_en)) < 5 from public.pedido_item where id = pg_temp.u('e3')),
+          true, 'una confirmación que sube un día después entra con su hora de entonces');
 select is(pg_temp.pedido(pg_temp.u('a2')), 'RECIBIDO/3000/DESCONTAR/3000/1500/1500',
           'el pedido: lo descontado queda (3000), llegaron 1500 y 1500 volvieron a la deuda');
 select is(pg_temp.deuda(pg_temp.u('b1')), 61100::bigint, 'la deuda sube 1500: 59600 + 1500');
@@ -406,6 +435,8 @@ select is((select r.monto_por_llegar is null and r.unidades_por_llegar is null a
 select is((select jsonb_agg(jsonb_build_array(r.cantidad_recibida, r.cantidad_recibida_tarde, r.falta_llegar) order by r.producto_nombre)
              from public.pedido_lineas(pg_temp.u('a1')) r),
           '[[25, 1, 0], [2, 2, 0]]'::jsonb, 'las líneas (por nombre) traen lo recibido, lo que llegó tarde y lo que falta llegar');
+select is((select bool_and(r.recibido_tarde_en is not null) from public.pedido_lineas(pg_temp.u('a1')) r), true,
+          'y cuándo llegó (la hora de la última llegada)');
 
 select * from finish();
 rollback;
