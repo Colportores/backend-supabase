@@ -218,13 +218,13 @@ select is((select string_agg(column_name, ',' order by column_name) from informa
 select is((select string_agg(column_name, ',' order by column_name) from information_schema.column_privileges
             where table_schema = 'public' and table_name = 'pedido_item' and grantee = 'authenticated'
               and privilege_type = 'INSERT'),
-          'cantidad,cantidad_recibida,created_at,deleted_at,id,pedido_id,producto_id',
-          'de la línea: id, pedido, producto, cantidad (y cantidad_recibida, que el trigger deja en null: 0216)');
+          'cantidad,cantidad_recibida,cantidad_recibida_tarde,created_at,deleted_at,id,pedido_id,producto_id',
+          'de la línea: id, pedido, producto, cantidad (y cantidad_recibida y cantidad_recibida_tarde, que los triggers dejan en null: 0216, 0217)');
 select is((select string_agg(column_name, ',' order by column_name) from information_schema.column_privileges
             where table_schema = 'public' and table_name = 'pedido_item' and grantee = 'authenticated'
               and privilege_type = 'UPDATE'),
-          'cantidad,cantidad_recibida,created_at,deleted_at,id,pedido_id,producto_id',
-          'y de la línea cambia solo lo recibido (el trigger de 0216 frena el resto)');
+          'cantidad,cantidad_recibida,cantidad_recibida_tarde,created_at,deleted_at,id,pedido_id,producto_id',
+          'y de la línea cambia solo lo recibido y lo que llegó tarde (el trigger de 0216 y 0217 frena el resto)');
 
 select results_eq(
   $$ select nombre, permite_push, columna_pk, columna_duenio, sigue_campanias
@@ -237,8 +237,8 @@ select is((select array_agg(c order by c) from unnest(sync.columnas_escribibles(
           array['estado', 'id', 'recibido_en'], 'el teléfono escribe del pedido el id, el estado y (0216) la hora de recepción');
 select is((select array_agg(c order by c) from unnest(sync.columnas_escribibles('pedido_item')) c
             where c not in ('created_at', 'deleted_at')),
-          array['cantidad', 'cantidad_recibida', 'id', 'pedido_id', 'producto_id'],
-          'de la línea, el pedido, el producto, la cantidad y (0216) lo recibido');
+          array['cantidad', 'cantidad_recibida', 'cantidad_recibida_tarde', 'id', 'pedido_id', 'producto_id'],
+          'de la línea, el pedido, el producto, la cantidad y (0216, 0217) lo recibido y lo que llegó tarde');
 
 select is((select has_function_privilege('authenticated', 'public.situacion_para_pedido(jsonb)', 'execute')), true,
           'authenticated puede llamar a situacion_para_pedido');
