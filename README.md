@@ -558,6 +558,22 @@ select * from public.decidir_lo_que_no_llego('<pedido>', 'DESCONTAR');   -- o 'E
 - **Lo que lee el panel.** `pedidos_de_campania` suma al final `despachado_en`, `recibido_en`, `unidades_recibidas`, `monto_faltante`, `faltante_decision` y `monto_descontado`; `pedido_lineas`, `cantidad_recibida`.
 - **Qué falta en docs-organizacion.** `esquema-datos.md` (columnas y reglas), el contrato (§2, §2.4, códigos `RC001` a `RC004` y `PE006` a `PE009`, el orden del lote) y HU-STK-003 / HU-STK-009.
 
+### Lo que llega tarde: segunda recepción por la diferencia en espera o descontada (`0217`, backend-supabase#341, HU-STK-003)
+
+Mariela confirmó 25 de los 26 libros de un pedido (queda `RECIBIDO`) y la coordinadora eligió esperar (o descontar) el que faltaba. Una semana después llega el libro: Mariela lo confirma en el teléfono, entra a su stock y cierra esa diferencia (decisión de Cristian del 02/12, «Llegó tarde»).
+
+```sql
+-- Lo que sube el teléfono, por sync.push (sin comparar versión; no vuelve a subir el pedido):
+--   pedido_item  update { id, cantidad_recibida_tarde, recibido_tarde_en }   -- el TOTAL llegado después, de 0 a lo que faltó de la línea (no lo de esta vez); recibido_tarde_en = la hora del teléfono (opcional)
+```
+
+- **Qué valida el servidor.** Solo la dueña (`42501`); el pedido `RECIBIDO`, la línea contada y la decisión de la coordinadora ya tomada (`RC005`: antes no hay una diferencia en espera ni descontada que cerrar); la hora `recibido_tarde_en` creíble (`RC004`: ni futura ni anterior al despacho; sin tope contra la hora en que sube; sin ella, la del servidor); de 0 a lo que faltó de la línea (`RC003` si pasa, `23514` si es negativo); no baja (`42501`); el mismo total es un éxito idempotente; `cantidad_recibida` y `cantidad_recibida_tarde` no cambian en la misma subida (`42501`).
+- **Qué hace.** Suma lo que llegó ahora al `stock` y deja un `movimiento_stock` `ENTRADA_PEDIDO` con la hora `recibido_tarde_en` (los de la primera recepción no se tocan); `pedido_item.falta_llegar` = despachado − recibido − llegado tarde; `pedido_casa_editora.monto_llegado_tarde` suma su valor (`monto_faltante` no cambia: lo que sigue faltando es `monto_faltante − monto_llegado_tarde`). En `ESPERAR` la deuda no cambia (evento `pedido_faltante_llego`); si estaba descontada, vuelve a la deuda (`cuenta_colportor.deuda_total` y su historial), `monto_devuelto` lo suma y queda el evento `pedido_faltante_devuelto_a_la_deuda`: el descuento (`monto_descontado`) no se borra.
+- **`decidir_lo_que_no_llego` después.** Decide sobre lo que sigue faltando: `PE007` si ya llegó todo y `DESCONTAR` descuenta el resto. `DESCONTAR` sigue siendo definitivo (`PE009`); «esperar fijo» sigue pendiente de Cristian.
+- **El saldo por pedido.** `monto_autorizado − monto_descontado + monto_devuelto`.
+- **Lo que lee el panel.** `pedidos_de_campania` suma al final `monto_llegado_tarde`, `monto_devuelto`, `monto_por_llegar` y `unidades_por_llegar` (`unidades_recibidas` incluye lo que llegó tarde); `pedido_lineas`, `cantidad_recibida_tarde`, `falta_llegar` y `recibido_tarde_en` («Llegó» con esa fecha). El pull baja `falta_llegar`, `cantidad_recibida_tarde` y `recibido_tarde_en` por línea, y `monto_llegado_tarde` y `monto_devuelto` por pedido.
+- **Qué falta en docs-organizacion.** `esquema-datos.md` (columnas), el contrato («Sin publicar»: `cantidad_recibida_tarde`, `RC005`, el reparto del saldo) y HU-STK-003.
+
 ## El cobro: tarjeta, transferencia y anulación (0072)
 
 Desde la migración `0072` (backend-supabase#133, decisiones de Cristian del 23/10 en front-colportores-mobile#164 y #168: «Datos cobro», «Anulación» y «Anular 72 h») `cobranza`:
