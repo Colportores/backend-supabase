@@ -291,6 +291,44 @@ deploy»), con una restauración de verificación al final.
      el contenido no cambia) a uno mayor que el del hotfix. En un proyecto que ya las tenga aplicadas con el nombre
      viejo (la demo), eso pide un `supabase migration repair` a mano.
 
+## Producción sin datos de la demo
+
+Decisión de Cristian (03/12, backend-supabase#345): la demo (`ohdsavwpasfpapbyutrv`) y producción son bases distintas, y
+producción tiene que estar **limpia, sin nada de la demo**: ni filas de datos simulados ni archivos de la demo en sus
+buckets. Cómo se cuida (todo es de solo lectura):
+
+| Qué | Dónde | Cuándo |
+|---|---|---|
+| El chequeo `supabase/chequeos/produccion-sin-demo.sql` falla (SQLSTATE `PD001`) si alguna tabla de la aplicación (`public`, `sync`, `auditoria`, `ruteo`, `push` y `auth`) tiene una fila con una marca de la demo | último paso del deploy de `release.yml` («Producción sin datos de la demo») | en cada despliegue, también en el simulacro y en «solo funciones»; el deploy queda en rojo y el mensaje nombra la tabla y la cantidad |
+| El mismo chequeo sobre una base recién migrada | `ci.yml` («Ninguna migración carga datos de la demo») | en cada PR: si una migración carga filas de la demo, falla |
+| Ninguna migración lleva las marcas | `scripts/check-deploy.sh` (en CI) | en cada PR |
+| Que el chequeo y el listado no escriban nada, y que `release.yml` lo corra | `scripts/check-deploy.sh` | en cada PR |
+| El chequeo detecta cada tipo de marca y no señala lo que no la tiene | `supabase/tests/ops_produccion_sin_demo_test.sql` (pgTAP) | en cada PR |
+
+Las **marcas** son las de las cargas de `supabase/seed-demo/` y `supabase/seed.sql`, que son ficticias a propósito:
+ids `5eed0000-0000-7000-…` (demo-datos, volumen, listas), `dede0000-0000-7000-…` (la demo de Libertador San Martín) y
+`09990000-0000-7000-…` (seed de ejemplo), y los correos `@example.com`. Se busca en el texto de cada fila, así que
+también aparece una clave foránea o un campo `jsonb` que nombre una fila de la demo. Las semillas siguen entrando solo por
+`scripts/db-seed.sh` (que rechaza una base remota) y `scripts/db-seed-demo.sh` (solo la local y la demo); `release.yml` y
+`deploy.yml` no las corren (lo verifica `check-deploy.sh`), y `[db.seed] enabled = false`.
+
+**Qué no ve el chequeo**: los archivos de los buckets. Un archivo de la demo no lleva ninguna marca, así que se
+clasifica a mano con el listado.
+
+### Qué tiene producción (a mano, con el acceso que autorice Cristian)
+
+```bash
+scripts/produccion-limpia.sh listar     # tablas con filas, buckets, carpetas de Storage y tamaños
+scripts/produccion-limpia.sh chequear   # el mismo chequeo del deploy, a mano
+```
+
+El listado (`supabase/chequeos/produccion-listar.sql`, un solo `SELECT`) devuelve una fila por tabla con filas
+(`filas`, `con_marcas`, `bytes`), por bucket y por carpeta de Storage, el tamaño de la base y el total de Storage. Ese
+total, sumado al de la demo, es lo que cuenta la cuota de 1 GB del plan gratis de la organización (backend-supabase#68).
+El proyecto está fijo en producción: el script nunca consulta la demo. Una base recién migrada solo trae cuatro tablas con
+filas (`sync.entidad`, `public.parametro_global`, `public.rol` y el historial de migraciones de Auth): todo lo demás que
+aparezca en producción lo cargó alguien.
+
 ## Lo que no hace el release
 
 - **Mapas**: los publica `tiles.yml` (a mano o cada hora para las zonas, si la variable de repo
