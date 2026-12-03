@@ -282,11 +282,7 @@ select is(pg_temp.push1(pg_temp.op('13'), 'pedido_item', 'update', pg_temp.tarde
           'RC003', 'una línea a la que no le faltó nada: invalid RC003');
 select is(pg_temp.mensaje_de($$ update public.pedido_item set cantidad_recibida_tarde = 1 where id = '01920000-0000-7000-8000-0000000035e7' $$),
           'De este producto no faltaba nada: no hay nada que confirmar como llegado.', 'con su aviso');
-select is(pg_temp.push1(pg_temp.op('14'), 'pedido_item', 'update', pg_temp.tarde(pg_temp.u('e4'), 1)) ->> 'code',
-          'RC005', 'con la decisión sin tomar: invalid RC005');
-select is(pg_temp.mensaje_de($$ update public.pedido_item set cantidad_recibida_tarde = 1 where id = '01920000-0000-7000-8000-0000000035e4' $$),
-          'Tu coordinador todavía no decidió qué hacer con lo que faltó de este pedido. Cuando lo decida vas a poder confirmar lo que llegó.',
-          'con el aviso de qué hacer');
+-- (Con la decisión sin tomar, desde 0218 la confirmación entra: lo prueba 0218_la_segunda_recepcion_entra_sin_decision_test.)
 select is(pg_temp.push1(pg_temp.op('15'), 'pedido_item', 'update', pg_temp.tarde(pg_temp.u('e5'), 1)) ->> 'code',
           'RC005', 'un pedido todavía despachado (sin confirmar lo recibido): invalid RC005');
 select is(pg_temp.mensaje_de($$ update public.pedido_item set cantidad_recibida_tarde = 1 where id = '01920000-0000-7000-8000-0000000035e5' $$),
