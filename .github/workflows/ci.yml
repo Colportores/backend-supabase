@@ -221,6 +221,11 @@ jobs:
       - name: Aplicar migraciones sobre una base vacía
         run: docker compose -f compose.dev.yml run --rm cli bash scripts/db-migrate.sh
 
+      # Producción no recibe datos de la demo (backend-supabase#345): el mismo SQL de solo lectura que corre release.yml al
+      # final de cada despliegue, sobre la base recién migrada. Si una migración carga filas de la demo, falla acá.
+      - name: Ninguna migración carga datos de la demo
+        run: docker compose -f compose.dev.yml run --rm cli bash -c 'psql "$DB_URL" -v ON_ERROR_STOP=1 -f supabase/chequeos/produccion-sin-demo.sql'
+
       - name: Tests pgTAP y de concurrencia (esquema, privacidad, RLS, sync)
         run: docker compose -f compose.dev.yml run --rm cli bash scripts/db-test.sh
 

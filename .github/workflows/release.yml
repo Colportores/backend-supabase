@@ -344,6 +344,27 @@ jobs:
             grep -qx "$n" <<< "$nombres" || echo "::warning::Falta el secreto de función ${n} en producción (supabase secrets set; README de la función)."
           done
 
+      # Producción tiene que estar limpia, sin nada de la demo (decisión de Cristian del 03/12, backend-supabase#345):
+      # ni una migración ni un deploy lo cargan. Último paso, SOLO LECTURA (supabase/chequeos/produccion-sin-demo.sql no
+      # escribe nada): si encuentra filas con marcas de la demo, el despliegue queda en rojo y nombra las tablas. Corre
+      # también en el simulacro y en «solo funciones»: es una consulta, no cambia nada. docs/releases.md § «Producción
+      # sin datos de la demo».
+      - name: Producción sin datos de la demo
+        env:
+          SUPABASE_ACCESS_TOKEN: ${{ secrets.SUPABASE_ACCESS_TOKEN }}
+        run: |
+          set -uo pipefail
+          salida="$RUNNER_TEMP/produccion-sin-demo.txt"
+          rc=0
+          supabase db query --linked -f supabase/chequeos/produccion-sin-demo.sql > "$salida" 2>&1 || rc=$?
+          cat "$salida"
+          # Por si el CLI devolviera 0 con el error del SQL en el cuerpo.
+          if [ "$rc" -ne 0 ] || grep -q 'PRODUCCION CON DATOS DE LA DEMO' "$salida"; then
+            echo "::error::Producción tiene datos de la demo (o no se pudo comprobar): ver el detalle arriba. Hay que dejarla limpia (backend-supabase#345, docs/releases.md)."
+            exit 1
+          fi
+          echo "Producción sin datos de la demo."
+
   # También cuando el deploy falla o se cancela: si `db push` aplicó una parte, el Release tiene que decirlo (el
   # redeploy a mano solo ve lo que falta).
   etiquetar:
@@ -381,7 +402,7 @@ jobs:
               echo "- Migraciones del plan: ${RANGO}"
               echo "- Respaldo previo (cifrado, en el bucket de respaldos): ${RESPALDO}"
               if [ "$APLICADO" = "true" ]; then
-                echo "- Las migraciones quedaron aplicadas y verificadas; falló un paso posterior (Edge Functions o secretos)."
+                echo "- Las migraciones quedaron aplicadas y verificadas; falló un paso posterior (Edge Functions, secretos o la comprobación de producción sin datos de la demo)."
               else
                 echo "- Si cortó al aplicar, una parte puede haber quedado aplicada (cada migración va en su transacción): manda el historial del destino (\`supabase migration list\`). El redeploy a mano aplica solo lo que falta."
               fi
