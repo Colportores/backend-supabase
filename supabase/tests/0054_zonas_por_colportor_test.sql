@@ -4,8 +4,8 @@
 -- zona de hoy con su ciudad y desde cuándo; las casas registradas (no dependen de la zona; tampoco suman las de después del cierre de la campaña); las zonas anteriores con sus fechas, en orden, con el
 -- día de Montevideo (también con otra zona horaria de sesión); la misma zona dos veces, la de otra
 -- ciudad con el mismo nombre, la dada de baja, el tramo inicial y el tramo dado de baja; quién figura
--- (los mismos inscriptos que colportores_de_campania()) y quién no (inscripción de baja, cuenta
--- borrada); que no se mezclan campañas; que se arma solo con asignar, cambiar y quitar; que leer no
+-- (los mismos inscriptos que colportores_de_campania()) y quién no (inscripción de baja; la cuenta
+-- dada de baja sí, desde 0219); que no se mezclan campañas; que se arma solo con asignar, cambiar y quitar; que leer no
 -- escribe nada.
 begin;
 select * from no_plan();
@@ -307,7 +307,7 @@ select pg_temp.actuar_como(pg_temp.u('a1'));
 select is((select array(select k from jsonb_object_keys(
                   (select to_jsonb(r) from public.zonas_por_colportor(pg_temp.u('e1')) r limit 1)) k
                  order by k collate "C")),
-          array['apellido','casas_registradas','ciudad_id','ciudad_nombre','colportor_id','nombre','zona_desde',
+          array['apellido','casas_registradas','ciudad_id','ciudad_nombre','colportor_id','cuenta_dada_de_baja_en','cuenta_dada_de_baja_origen','nombre','zona_desde',
                 'zona_desde_inicial','zona_id','zona_nombre','zonas_anteriores'],
           'la fila trae el nombre, la zona de hoy con su ciudad y desde cuándo, y las anteriores: ni email ni clientes');
 select is((select array(select k from jsonb_object_keys(
@@ -408,8 +408,8 @@ select is((select r.zona_id from public.zonas_por_colportor(pg_temp.u('e1')) r
             where r.colportor_id = pg_temp.u('b1')), pg_temp.u('d1'), 'zona_id es la de hoy');
 
 -- Quién figura: los mismos que colportores_de_campania(), por apellido.
-select is(pg_temp.lista('e1'), 'Alfa,Bravo,Cruz,Duarte,Eguren,Herrera,Ibarra,Jaramillo,Kappa',
-          'figuran los inscriptos vivos, por apellido: no la inscripción de baja (Gómez) ni la cuenta borrada (Fuentes)');
+select is(pg_temp.lista('e1'), 'Alfa,Bravo,Cruz,Duarte,Eguren,Fuentes,Herrera,Ibarra,Jaramillo,Kappa',
+          'figuran los inscriptos vivos, por apellido: no la inscripción de baja (Gómez); la cuenta dada de baja (Fuentes) figura, 0219');
 select is((select array_agg(r.colportor_id order by r.colportor_id) from public.zonas_por_colportor(pg_temp.u('e1')) r),
           (select array_agg(c.usuario_id order by c.usuario_id) from public.colportores_de_campania(pg_temp.u('e1')) c),
           'son los mismos que devuelve colportores_de_campania()');
@@ -418,7 +418,7 @@ select is((select array_agg(r.zona_id order by r.colportor_id) from public.zonas
           'y con la misma zona de hoy');
 
 -- Casas registradas: no dependen de la zona.
-select is(pg_temp.casas_lista('e1'), 'Alfa=3,Bravo=2,Cruz=1,Duarte=1,Eguren=0,Herrera=0,Ibarra=0,Jaramillo=0,Kappa=0',
+select is(pg_temp.casas_lista('e1'), 'Alfa=3,Bravo=2,Cruz=1,Duarte=1,Eguren=0,Fuentes=0,Herrera=0,Ibarra=0,Jaramillo=0,Kappa=0',
           'casas: b1 tiene 3 (dos ciudades de la campaña, una de ayer); no cuentan la de antes de inscribirse, '
           'la dada de baja, la de una ciudad quitada de la campaña ni la de una ciudad ajena; b2 cuenta la creada justo al inscribirse');
 select is(pg_temp.casas('e1', 'b3'), '1',
@@ -455,7 +455,7 @@ select is(pg_temp.casas('e3', 'b2'), '0',
 
 -- El ADMIN lee cualquiera, también una terminada.
 select pg_temp.actuar_como(pg_temp.u('ad'));
-select is(pg_temp.lista('e1'), 'Alfa,Bravo,Cruz,Duarte,Eguren,Herrera,Ibarra,Jaramillo,Kappa', 'el admin lee En curso');
+select is(pg_temp.lista('e1'), 'Alfa,Bravo,Cruz,Duarte,Eguren,Fuentes,Herrera,Ibarra,Jaramillo,Kappa', 'el admin lee En curso');
 select is(pg_temp.fila('e2', 'b2'), '-|-|-|-|Vieja@Ciudad uno q98:-100..-70', 'y Cierre, que es de otro coordinador');
 select is(pg_temp.fila('e3', 'b2'), 'Otra zona|Ciudad uno q98|-2|false|(ninguna)', 'y Otra');
 
