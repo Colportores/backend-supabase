@@ -289,8 +289,8 @@ select is(pg_temp.en_el_telefono((select d from p_b1)), pg_temp.por_rpc('b1'),
 select is(pg_temp.en_el_telefono((select d from p_b1)),
           '15000|9000|9000|21000|2000|a2:10000/9000/1000[], a3:5000/0/5000[], a4:3000/0/3000[]',
           'b1: 23000 pagados (21000 en depósitos + 2000 de tarjeta): a1 (14000) entero, a2 a medias, a3 y a4 sin pagar; deuda real 15000; hace 7 días, 9000');
-select is((select count(*)::int from p_b1, pg_temp.filas(d, 'pedido_casa_editora') e), 9,
-          'bajan los nueve pedidos (también los que no cuentan: el teléfono decide con el estado)');
+select is((select count(*)::int from p_b1, pg_temp.filas(d, 'pedido_casa_editora') e), 8,
+          'bajan los ocho pedidos que ve (también los que no cuentan: el teléfono decide con el estado); el borrador del coordinador no baja (0221)');
 
 create temp table p_b3 as select pg_temp.pull_de('b3') as d;
 select is(pg_temp.en_el_telefono((select d from p_b3)), '-500|n|0|4500|0|-', 'b3: pagó de más, la deuda a favor sale negativa y no se lista el pedido');

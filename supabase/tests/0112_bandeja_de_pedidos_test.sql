@@ -366,8 +366,8 @@ select is((select proargnames from pg_proc where oid = 'public.pedidos_de_campan
                 'unidades_autorizadas','monto_total','monto_autorizado','excede_limite','decidido_en',
                 'motivo_rechazo','deshacer_hasta','limite_deuda','supera_limite_por',
                 'despachado_en','recibido_en','unidades_recibidas','monto_faltante','faltante_decision',
-                'monto_descontado','monto_llegado_tarde','monto_devuelto','monto_por_llegar','unidades_por_llegar'],
-          'pedidos_de_campania: parámetros y columnas (0204 suma el límite al final, 0216 lo recibido y lo que no llegó, 0217 lo que llegó tarde)');
+                'monto_descontado','monto_llegado_tarde','monto_devuelto','monto_por_llegar','unidades_por_llegar','nota'],
+          'pedidos_de_campania: parámetros y columnas (0204 suma el límite al final, 0216 lo recibido y lo que no llegó, 0217 lo que llegó tarde, 0221 la nota)');
 select is((select proargnames from pg_proc where oid = 'public.pedido_lineas(uuid)'::regprocedure),
           array['p_pedido_id','producto_id','producto_nombre','cantidad','cantidad_autorizada',
                 'precio_unitario','subtotal','subtotal_autorizado','stock','cantidad_recibida','cantidad_recibida_tarde','falta_llegar','recibido_tarde_en'],
@@ -492,7 +492,7 @@ select is(pg_temp.fila('c1') - 'pedido_id' - 'numero' - 'colportor_id' - 'fecha_
                              'limite_deuda',null,'supera_limite_por',null,
                              'despachado_en',null,'recibido_en',null,'unidades_recibidas',null,'monto_faltante',null,
                              'faltante_decision',null,'monto_descontado',null,'monto_llegado_tarde',null,'monto_devuelto',null,
-                             'monto_por_llegar',null,'unidades_por_llegar',null),
+                             'monto_por_llegar',null,'unidades_por_llegar',null,'nota',null),
           'un pedido por autorizar: el colportor, su ciudad, 3 productos y 16 unidades, nada decidido');
 select is(pg_temp.fila('c1') ->> 'colportor_id', pg_temp.u('b1')::text, 'el colportor es b1');
 select is(pg_temp.fila('c1') ->> 'ciudad_id', pg_temp.u('c1')::text, 'y la ciudad, la de su zona actual');
@@ -812,13 +812,13 @@ select is(pg_temp.pedido('d5') - 'created_at' - 'updated_at' - 'sync_version' - 
                              'deleted_at', null, 'monto_autorizado', null, 'decidido_por', null, 'decidido_en', null,
                              'motivo_rechazo', null, 'despachado_en', null, 'recibido_en', null, 'monto_faltante', null,
                              'monto_descontado', null, 'faltante_decision', null, 'faltante_decidido_por', null,
-                             'faltante_decidido_en', null, 'monto_llegado_tarde', null, 'monto_devuelto', null),
+                             'faltante_decidido_en', null, 'monto_llegado_tarde', null, 'monto_devuelto', null, 'nota', null),
           'el pedido queda como antes de decidirlo: sin monto autorizado, sin quién decidió ni cuándo');
 select is((pg_temp.des(pg_temp.u('a1'), 'd5') -> 0 ->> 'ya_estaba'), 'true', 'deshacer de nuevo es un reintento: ya_estaba');
 select is(pg_temp.deuda('b1'), 34500::bigint + 7000 + 1500 + 2500, 'y no resta dos veces');
 select is(pg_temp.n_audit('pedido_decision_deshecha', 'd5'), 1::bigint, 'un solo registro de auditoría');
 select is((select metadata from auditoria.audit_log where event_type = 'pedido_decision_deshecha' and fila_id = pg_temp.u('d5')),
-          '{"decision_deshecha":"AUTORIZADO","monto_total":1500,"monto_autorizado":1500}'::jsonb, 'dice qué se deshizo');
+          '{"decision_deshecha":"AUTORIZADO","vuelve_a":"PENDIENTE_AUTORIZACION","monto_total":1500,"monto_autorizado":1500}'::jsonb, 'dice qué se deshizo y a dónde volvió');
 select is((select actor_user_id from auditoria.audit_log where event_type = 'pedido_decision_deshecha' and fila_id = pg_temp.u('d5')),
           pg_temp.u('a1'), 'y quién');
 -- Se puede autorizar de nuevo, ahora reducido.
@@ -868,7 +868,9 @@ select is(pg_temp.des(pg_temp.u('a1'), '00') ->> 'error', 'PE001', 'un pedido qu
 select is(pg_temp.pedido('cf') ->> 'estado', 'AUTORIZADO', 'cf sigue autorizado');
 -- Un pedido que siguió su camino no se deshace.
 select is(pg_temp.des(pg_temp.u('a1'), 'cc') ->> 'error', 'PE005', 'un recibido, no');
-select is(pg_temp.des(pg_temp.u('a1'), 'c5') ->> 'error', 'PE005', 'un borrador, no');
+-- Un borrador del coordinador que nunca se autorizó ya está donde empieza (0221): un reintento, no un error.
+select is((pg_temp.des(pg_temp.u('a1'), 'c5') -> 0 ->> 'ya_estaba'), 'true', 'un borrador ya está donde empieza: ya_estaba');
+select is(pg_temp.pedido('c5') ->> 'estado', 'BORRADOR', 'y sigue en borrador');
 select is(pg_temp.des(pg_temp.u('a1'), 'c6') ->> 'error', 'PE005', 'un cancelado, no');
 update public.pedido_casa_editora set estado = 'DESPACHADO' where id = pg_temp.u('cf');
 select is(pg_temp.des(pg_temp.u('a1'), 'cf') ->> 'error', 'PE005', 'uno que ya se despachó, aunque sea dentro de los 8 segundos');
@@ -984,8 +986,8 @@ select is((select count(*)::int from sync.entidad
 -- 11. Lo de siempre no cambia
 -- ============================================================================
 select is(pg_temp.como(pg_temp.u('b1'), 'select count(*) as n from public.pedido_casa_editora') -> 0 ->> 'n',
-          (select count(*)::text from public.pedido_casa_editora where colportor_id = pg_temp.u('b1')),
-          'el colportor sigue viendo solo sus pedidos, con las columnas nuevas');
+          (select count(*)::text from public.pedido_casa_editora where colportor_id = pg_temp.u('b1') and estado <> 'BORRADOR'),
+          'el colportor sigue viendo solo sus pedidos (sin los borradores del coordinador, 0221), con las columnas nuevas');
 select is(pg_temp.como(pg_temp.u('b2'), 'select count(*) as n from public.pedido_casa_editora') -> 0 ->> 'n',
           (select count(*)::text from public.pedido_casa_editora where colportor_id = pg_temp.u('b2')), 'y b2 los suyos');
 select is(pg_temp.err_dml(pg_temp.u('b1'), format($$ update public.pedido_casa_editora set estado = 'AUTORIZADO' where id = %L $$, pg_temp.u('d0'))),

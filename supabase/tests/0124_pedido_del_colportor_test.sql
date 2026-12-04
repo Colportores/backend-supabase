@@ -544,9 +544,10 @@ select is(pg_temp.error_de($$ update public.pedido_casa_editora set estado = 'CA
 select is(pg_temp.mensaje_de($$ update public.pedido_casa_editora set estado = 'CANCELADO'
                                where id = '01920000-0000-7000-8000-0000000023a8' $$),
           'Este pedido ya no se puede cancelar: ya no está por autorizar.', 'con su aviso');
-select is(pg_temp.error_de($$ update public.pedido_casa_editora set estado = 'CANCELADO'
-                              where id = '01920000-0000-7000-8000-0000000023a7' $$),
-          '42501 ', 'ni el borrador del coordinador');
+-- El borrador del coordinador la colportora ni lo ve (0221): no hay fila que cancelar.
+select is(pg_temp.filas($$ update public.pedido_casa_editora set estado = 'CANCELADO'
+                          where id = '01920000-0000-7000-8000-0000000023a7' $$),
+          0, 'ni el borrador del coordinador: no lo ve, no hay fila');
 select is(pg_temp.filas($$ update public.pedido_casa_editora set estado = 'CANCELADO'
                           where id = '01920000-0000-7000-8000-0000000023a3' $$),
           1, 'b1 cancela su pedido por autorizar');
@@ -585,7 +586,7 @@ select pg_temp.actuar_como_servidor();
 -- ---------------------------------------------------------------------------
 select pg_temp.actuar_como(pg_temp.u('b1'));
 select is((select string_agg(right(id::text, 2), ',' order by right(id::text, 2)) from public.pedido_casa_editora
-            where id::text like '01920000-0000-7000-8000-0000000023a_'), 'a1,a3,a7,a8,a9', 'b1 ve solo los suyos');
+            where id::text like '01920000-0000-7000-8000-0000000023a_'), 'a1,a3,a8,a9', 'b1 ve solo los suyos, sin el borrador del coordinador (0221)');
 select is((select string_agg(right(id::text, 2), ',' order by right(id::text, 2)) from public.pedido_item
             where id::text like '01920000-0000-7000-8000-0000000023e_'), 'e1,e3,e5,e6,e8,e9', 'b1 ve solo sus líneas');
 select pg_temp.actuar_como(pg_temp.u('c1'));
