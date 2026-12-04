@@ -210,10 +210,11 @@ select throws_ok(
 select results_eq(
   $$ select usuario_id, nombre, apellido, zona_id, zona_nombre, suspendido
        from public.colportores_de_campania('01920000-0000-7000-8000-0000000009e1') $$,
-  $$ values ('01920000-0000-7000-8000-0000000009b6'::uuid, 'Ana'::text, 'Alfa'::text, '01920000-0000-7000-8000-0000000009d1'::uuid, 'Centro'::text, false),
+  $$ values ('01920000-0000-7000-8000-0000000009b5'::uuid, ''::text, ''::text, null::uuid, null::text, false),
+            ('01920000-0000-7000-8000-0000000009b6'::uuid, 'Ana'::text, 'Alfa'::text, '01920000-0000-7000-8000-0000000009d1'::uuid, 'Centro'::text, false),
             ('01920000-0000-7000-8000-0000000009b7'::uuid, 'Beto'::text, 'Beta'::text, null::uuid, null::text, true),
             ('01920000-0000-7000-8000-0000000009b1'::uuid, 'Uno'::text, 'Zeta'::text, '01920000-0000-7000-8000-0000000009d2'::uuid, 'Cordón'::text, false) $$,
-  'solo inscriptos vivos de esa campaña (sin borrada, dada de baja ni de otra), con su zona actual (la borrada sale null), suspendido marcado (Beto), ordenados por apellido'
+  'solo inscriptos vivos de esa campaña (sin borrada, dada de baja ni de otra; la cuenta dada de baja sí figura, 0219), con su zona actual (la borrada sale null), suspendido marcado (Beto), ordenados por apellido'
 );
 
 select pg_temp.actuar_como('01920000-0000-7000-8000-0000000009ad');

@@ -26,8 +26,8 @@ select is((select proargnames from pg_proc where oid = 'public.stock_por_ciudad(
           'stock_por_ciudad: las columnas, sin producto_tipo (y con los ajustes de 0202)');
 select is((select proargnames from pg_proc where oid = 'public.pedido_lineas(uuid)'::regprocedure),
           array['p_pedido_id','producto_id','producto_nombre','cantidad','cantidad_autorizada','precio_unitario',
-                'subtotal','subtotal_autorizado','stock'],
-          'pedido_lineas: las columnas, sin producto_tipo');
+                'subtotal','subtotal_autorizado','stock','cantidad_recibida','cantidad_recibida_tarde','falta_llegar','recibido_tarde_en'],
+          'pedido_lineas: las columnas, sin producto_tipo (y con lo recibido de 0216 y lo que llegó tarde de 0217)');
 select is((select proargnames from pg_proc where oid = 'public.transferencia_lineas(uuid)'::regprocedure),
           array['p_transferencia_id','producto_id','producto_nombre','cantidad','precio_unitario','subtotal',
                 'tiene_quien_da','debe_entregar_quien_recibe','tiene_quien_recibe'],

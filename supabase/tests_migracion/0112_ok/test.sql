@@ -8,13 +8,14 @@ select * from no_plan();
 select is((select count(*)::int from public.pedido_casa_editora), 4, 'los 4 pedidos siguen');
 select is((select count(*)::int from public.pedido_casa_editora p join public.prueba_0112_pedido s using (id)
             where to_jsonb(p) - 'monto_autorizado' - 'decidido_por' - 'decidido_en' - 'motivo_rechazo' - 'numero'
+                  - 'despachado_en' - 'recibido_en' - 'monto_faltante' - 'monto_descontado' - 'faltante_decision' - 'faltante_decidido_por' - 'faltante_decidido_en' - 'monto_llegado_tarde' - 'monto_devuelto'
                   is distinct from to_jsonb(s)
               and p.id <> '01920000-0000-7000-8000-000000011204'), 0,
           'idénticos en todo lo que ya tenían, sync_version y xmin_w incluidos (salvo el rechazado de antes, al que se le puso el motivo)');
 select is((select sync_version from public.pedido_casa_editora where id = '01920000-0000-7000-8000-000000011203'),
           1::bigint, 'el corregido conserva su versión de sync');
 select is((select count(*)::int from public.pedido_item i join public.prueba_0112_pedido_item s using (id)
-            where to_jsonb(i) - 'cantidad_autorizada' is distinct from to_jsonb(s)), 0,
+            where to_jsonb(i) - 'cantidad_autorizada' - 'cantidad_recibida_tarde' - 'falta_llegar' - 'recibido_tarde_en' is distinct from to_jsonb(s)), 0,
           'las 4 líneas, idénticas');
 
 -- --- las columnas nuevas nacen en null -------------------------------------------------------

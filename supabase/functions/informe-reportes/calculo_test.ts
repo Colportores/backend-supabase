@@ -3,16 +3,21 @@ import { assertEquals } from "@std/assert";
 import {
   agregadoresDe,
   CIFRA_SIN_DATOS,
+  cifrasDeVisitasEn,
+  claveDelPeriodoEnLaRpc,
   type ColportorDelReporte,
   compararCon,
   crearCalendario,
   formatearCifra,
   formatearDecimal,
   formatearEntero,
+  formatearVisitas,
   periodosDe,
   sumarCifras,
   tendenciaDe,
+  tendenciaDeVisitas,
   ultimoDatoAntesDe,
+  valorDeVisitas,
 } from "./calculo.ts";
 import { diasEntre, esDiaIso, hoyEnMontevideo, lunesDe, sumarDias } from "./fechas.ts";
 
@@ -170,4 +175,70 @@ Deno.test("último dato anterior a un día", () => {
   const c = colportor({ "2026-10-06": 1, "2026-10-13": 1, "2026-10-20": 1 });
   assertEquals(ultimoDatoAntesDe(c, "2026-10-20"), "2026-10-13");
   assertEquals(ultimoDatoAntesDe(c, "2026-10-06"), null);
+});
+
+// --- las cifras de casas (backend-supabase#331) -------------------------------------------------------------------------------
+
+Deno.test("calculo · la clave de un período es la que usa la RPC: el día, el lunes o el día 1", () => {
+  assertEquals(claveDelPeriodoEnLaRpc("dia", "2026-10-21"), "2026-10-21");
+  assertEquals(claveDelPeriodoEnLaRpc("semana", "2026-10-21"), "2026-10-19");
+  assertEquals(claveDelPeriodoEnLaRpc("semana", "2026-10-25"), "2026-10-19");
+  assertEquals(claveDelPeriodoEnLaRpc("mes", "2026-10-21"), "2026-10-01");
+});
+
+const CERO = { visitas: 0, casas: 0, porcentajeRechazo: null, porcentajeNoContesta: null, bonificables: 0 };
+const DE_LA_S2 = { visitas: 30, casas: 20, porcentajeRechazo: 15, porcentajeNoContesta: 25, bonificables: 8 };
+
+Deno.test("calculo · las cifras de casas de un período: la fila de la RPC, ceros si trabajó y no visitó, sin datos si ni trabajó", () => {
+  const dias = ["2026-10-12", "2026-10-13", "2026-10-14"];
+  const trabajo = { ...colportor({ "2026-10-13": 6 }), visitasPorPeriodo: { "2026-10-12": DE_LA_S2 } };
+  assertEquals(cifrasDeVisitasEn(trabajo, "semana", dias), DE_LA_S2);
+  // Sin fila y con horas: trabajó y no visitó ninguna casa → ceros (no «sin datos»), con los porcentajes sin calcular.
+  assertEquals(cifrasDeVisitasEn(colportor({ "2026-10-13": 6 }), "semana", dias), CERO);
+  // Sin fila y sin horas, o con una fila en cero que existe solo para comparar de un período en el que no trabajó: sin datos.
+  assertEquals(cifrasDeVisitasEn(colportor({}), "semana", dias), null);
+  const soloComparacion = { ...colportor({}), visitasPorPeriodo: { "2026-10-12": CERO } };
+  assertEquals(cifrasDeVisitasEn(soloComparacion, "semana", dias), null);
+  // Visitó sin cerrar jornada: sus visitas cuentan.
+  const sinJornada = { ...colportor({}), visitasPorPeriodo: { "2026-10-12": DE_LA_S2 } };
+  assertEquals(cifrasDeVisitasEn(sinJornada, "semana", dias), DE_LA_S2);
+  assertEquals(cifrasDeVisitasEn(trabajo, "semana", []), null);
+  // El mes se busca por su día 1 aunque el período empiece más tarde (la campaña arrancó el 05).
+  const delMes = { ...colportor({ "2026-10-06": 6 }), visitasPorPeriodo: { "2026-10-01": DE_LA_S2 } };
+  assertEquals(cifrasDeVisitasEn(delMes, "mes", ["2026-10-05", "2026-10-06"]), DE_LA_S2);
+});
+
+Deno.test("calculo · las cifras de casas se ven enteras, los porcentajes con «%», y «—» sin datos o sin casas sobre qué calcular", () => {
+  assertEquals(formatearVisitas(DE_LA_S2, "visitas"), "30");
+  assertEquals(formatearVisitas({ ...DE_LA_S2, visitas: 1450 }, "visitas"), "1.450");
+  assertEquals(formatearVisitas({ ...DE_LA_S2, porcentajeRechazo: 12.5 }, "porcentajeRechazo"), "13%");
+  assertEquals(formatearVisitas({ ...DE_LA_S2, porcentajeRechazo: 0 }, "porcentajeRechazo"), "0%");
+  assertEquals(formatearVisitas(CERO, "casas"), "0");
+  assertEquals(formatearVisitas(CERO, "porcentajeRechazo"), "—");
+  assertEquals(formatearVisitas(CERO, "porcentajeNoContesta"), "—");
+  assertEquals(formatearVisitas(null, "casas"), "—");
+  assertEquals(valorDeVisitas(null, "visitas"), null);
+});
+
+Deno.test("calculo · la tendencia de las cifras de casas: en porcentaje, en puntos para los porcentajes, y sin inventar", () => {
+  const trabajo = { cifras: DE_LA_S2, horas: { valor: 36, hayDatos: true } };
+  const antes = {
+    cifras: { ...DE_LA_S2, visitas: 24, porcentajeRechazo: 25, porcentajeNoContesta: 25 },
+    horas: { valor: 30, hayDatos: true },
+  };
+  assertEquals(tendenciaDeVisitas("visitas", trabajo, antes), { sentido: "sube", texto: "25%" });
+  assertEquals(tendenciaDeVisitas("porcentajeRechazo", trabajo, antes), { sentido: "baja", texto: "10 pts" });
+  assertEquals(tendenciaDeVisitas("porcentajeNoContesta", trabajo, antes), { sentido: "igual", texto: "= 0 pts" });
+  assertEquals(tendenciaDeVisitas("visitas", antes, trabajo), { sentido: "baja", texto: "20%" });
+  assertEquals(tendenciaDeVisitas("bonificables", trabajo, { ...trabajo, cifras: { ...DE_LA_S2, bonificables: 8 } }), {
+    sentido: "igual",
+    texto: "= 0%",
+  });
+  // Sin período anterior, con la base en 0, con un porcentaje sin calcular o sin actividad en alguno de los dos: nada.
+  assertEquals(tendenciaDeVisitas("visitas", trabajo, null), null);
+  assertEquals(tendenciaDeVisitas("visitas", trabajo, { ...antes, cifras: { ...antes.cifras!, visitas: 0 } }), null);
+  assertEquals(tendenciaDeVisitas("porcentajeRechazo", trabajo, { ...antes, cifras: CERO }), null);
+  assertEquals(tendenciaDeVisitas("visitas", { cifras: null, horas: CIFRA_SIN_DATOS }, antes), null);
+  assertEquals(tendenciaDeVisitas("visitas", { cifras: CERO, horas: { valor: 0, hayDatos: true } }, antes), null);
+  assertEquals(tendenciaDeVisitas("visitas", trabajo, { cifras: CERO, horas: { valor: 0, hayDatos: true } }), null);
 });

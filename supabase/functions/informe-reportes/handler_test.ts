@@ -227,6 +227,15 @@ Deno.test("handler · pedidos inválidos: 400 sin tocar la base", async () => {
     { ambito: { tipo: "departamento", departamento: "   " }, granularidad: "semana" },
     { ...VALIDO, campaniaId: 123 },
     { ...VALIDO, campaniaId: "" },
+    // Las columnas que se ven (backend-supabase#325): una lista de columnas conocidas, sin repetir.
+    { ...VALIDO, columnas: "horas" },
+    { ...VALIDO, columnas: { horas: true } },
+    { ...VALIDO, columnas: ["horas", "marte"] },
+    { ...VALIDO, columnas: ["horas", "horas"] },
+    { ...VALIDO, columnas: ["horas", 7] },
+    { ...VALIDO, columnas: [null] },
+    { ...VALIDO, columnas: ["COLPORTOR"] },
+    { ...VALIDO, columnas: Array.from({ length: 14 }, (_, i) => `c${i}`) },
   ];
   for (const cuerpo of invalidos) {
     const respuesta = await manejar(pedidoDeInforme(cuerpo), dependencias);
@@ -304,6 +313,7 @@ Deno.test("pedido · se lee el Ambito y la Granularidad tal como los usa el pane
       campaniaId: CAMPANIA,
       ambito: { tipo: "ciudad", ciudadId: "sin-zona" },
       granularidad: "dia",
+      columnas: null,
     },
   );
   assertEquals(
@@ -312,12 +322,13 @@ Deno.test("pedido · se lee el Ambito y la Granularidad tal como los usa el pane
       campaniaId: null,
       ambito: { tipo: "departamento", departamento: "Río Negro" },
       granularidad: "mes",
+      columnas: null,
     },
   );
   // Lo que sobra no pasa: solo se queda con lo que entiende.
   assertEquals(
     leerPedido({ ambito: { tipo: "todas", extra: "x" }, granularidad: "semana", otro: 1 }),
-    { campaniaId: null, ambito: { tipo: "todas" }, granularidad: "semana" },
+    { campaniaId: null, ambito: { tipo: "todas" }, granularidad: "semana", columnas: null },
   );
 });
 
@@ -334,4 +345,111 @@ Deno.test("nombre del archivo · sin tildes ni caracteres raros, cortado y con u
   assert(!largo.includes("--") && largo.length < 80, largo);
   // Un nombre con comillas no puede romper la cabecera.
   assert(!nombreDeArchivo('Ana"; filename="x', "dia", "2026-10-21").includes('"; '));
+});
+
+Deno.test("pedido · las columnas que se ven (backend-supabase#325): opcionales, vacía = todas, con su orden", () => {
+  const base = { ambito: { tipo: "todas" }, granularidad: "semana" };
+  assertEquals(leerPedido(base)?.columnas, null);
+  assertEquals(leerPedido({ ...base, columnas: null })?.columnas, null);
+  assertEquals(leerPedido({ ...base, columnas: [] })?.columnas, null);
+  assertEquals(leerPedido({ ...base, columnas: ["ventas", "horas"] })?.columnas, ["ventas", "horas"]);
+  assertEquals(
+    leerPedido({ ...base, columnas: ["porcentajeRechazo", "casas", "porCobrar", "acompaniadas"] })?.columnas,
+    ["porcentajeRechazo", "casas", "porCobrar", "acompaniadas"],
+  );
+  assertEquals(leerPedido({ ...base, columnas: ["horas", "horas"] }), null);
+  assertEquals(leerPedido({ ...base, columnas: ["Horas"] }), null);
+});
+
+/** Los textos de la tabla del informe (desde su primera columna): las tarjetas de arriba también dicen HORAS, VENTAS… */
+async function textosDeLaTabla(respuesta: Response): Promise<string[]> {
+  const textos = (await textosDelPdf(new Uint8Array(await respuesta.arrayBuffer()))).flat();
+  const desde = textos.findIndex((t) => t.startsWith("COLPORTOR"));
+  assert(desde >= 0, "falta el encabezado de la tabla");
+  return textos.slice(desde);
+}
+
+Deno.test("handler · el PDF sale con las columnas que se ven, en su orden; sin el parámetro, con todas", async () => {
+  const encabezados = [
+    "HORAS",
+    "VISITAS",
+    "CASAS",
+    "PRESENTACIONES",
+    "% RECHAZO",
+    "% NO CONTESTA",
+    "VENTAS",
+    "BONIFICABLES",
+    "MONTO",
+  ];
+  const { dependencias } = dependenciasDe(mundoConDatos());
+
+  const todas = await manejar(pedidoDeInforme(VALIDO), dependencias);
+  const textosTodas = await textosDeLaTabla(todas);
+  for (const e of encabezados) assert(textosTodas.includes(e), `sin el parámetro falta «${e}»`);
+
+  const algunas = await manejar(pedidoDeInforme({ ...VALIDO, columnas: ["ventas", "horas"] }), dependencias);
+  assertEquals(algunas.status, 200);
+  const textos = await textosDeLaTabla(algunas);
+  assert(textos.includes("VENTAS") && textos.includes("HORAS"));
+  assert(textos.indexOf("VENTAS") < textos.indexOf("HORAS"), "las columnas salen en el orden que se ven");
+  for (const e of ["PRESENTACIONES", "MONTO", "CASAS"]) assert(!textos.includes(e), `«${e}» no se ve: no sale`);
+  assert(!textos.some((t) => t.includes("Todavía no disponibles")), "sin columnas sin armar no hay aviso");
+  assertStringIncludes(textos.join("|"), "Ana Pérez");
+});
+
+Deno.test("handler · columnas conocidas que el informe todavía no arma se saltan; si no queda ninguna, salen todas", async () => {
+  const { dependencias } = dependenciasDe(mundoConDatos());
+
+  const mezcla = await manejar(
+    pedidoDeInforme({ ...VALIDO, columnas: ["porCobrar", "monto", "promedio"] }),
+    dependencias,
+  );
+  assertEquals(mezcla.status, 200);
+  const textosMezcla = await textosDeLaTabla(mezcla);
+  assert(textosMezcla.includes("MONTO"));
+  for (const e of ["HORAS", "PRESENTACIONES", "VENTAS", "CASAS"]) assert(!textosMezcla.includes(e), e);
+  assert(
+    textosMezcla.some((t) => t === "Todavía no disponibles en el informe: % POR COBRAR, PROMEDIO"),
+    "el pie de la tabla nombra lo que no sale",
+  );
+
+  const ninguna = await manejar(
+    pedidoDeInforme({ ...VALIDO, columnas: ["porCobrar", "diasTrabajados"] }),
+    dependencias,
+  );
+  assertEquals(ninguna.status, 200);
+  const textosNinguna = await textosDeLaTabla(ninguna);
+  for (const e of ["HORAS", "CASAS", "PRESENTACIONES", "VENTAS", "MONTO"]) assert(textosNinguna.includes(e), e);
+  assert(textosNinguna.some((t) => t === "Todavía no disponibles en el informe: % POR COBRAR, DÍAS TRABAJADOS"));
+});
+
+Deno.test("handler · la casa que se rechazó el lunes y se entrevistó el jueves sale una sola vez, por su última visita (backend-supabase#331)", async () => {
+  // Ana, semana S2 (12/10): 5 visitas en 4 casas, y de esas 4, 1 quedó en rechazo (25 %) y 1 en «no contesta» (25 %): lo que la
+  // RPC calcula por semana; la función no lo recalcula sumando días.
+  const ana = colportorQueTrabaja(1, "Ana", "Pérez", "2026-10-05", "2026-10-20", {
+    casas: { semana: { "2026-10-05": [3, 3, 33.3, 0, 1], "2026-10-12": [5, 4, 25, 25, 2] } },
+  });
+  const { dependencias, pedidos } = dependenciasDe(
+    mundoVacio({ colportores: [ana], departamentos: { [uuid(10)]: "Rivera" } }),
+  );
+  const respuesta = await manejar(
+    pedidoDeInforme({
+      ...VALIDO,
+      columnas: ["casas", "visitas", "porcentajeRechazo", "porcentajeNoContesta", "bonificables"],
+    }),
+    dependencias,
+  );
+  assertEquals(respuesta.status, 200);
+  const textos = await textosDeLaTabla(respuesta);
+  for (const e of ["VISITAS", "CASAS", "% RECHAZO", "% NO CONTESTA", "BONIFICABLES"]) assert(textos.includes(e), e);
+  // El orden de la tabla es el del pedido; cada cifra va con su tendencia contra la S1 (porcentaje las cantidades, puntos los
+  // porcentajes: el rechazo de la S1 se ve 33 %, así que baja 8 puntos).
+  const cifras = textos.slice(textos.indexOf("Ana Pérez") + 1);
+  assertEquals(cifras.slice(0, 10), ["4", "33%", "5", "67%", "25%", "8 pts", "25%", "25 pts", "2", "100%"]);
+  assert(!textos.some((t) => t.includes("Todavía no disponibles")), "las cifras de casas ya se arman: sin aviso");
+  // La función pidió las cifras por semana, además de las filas por día.
+  const agrupaciones = pedidos.filter((p) => p.url.endsWith("/ventas_por_ciudad_y_colportor")).map((p) =>
+    JSON.parse(p.cuerpo).p_agrupar
+  );
+  assertEquals(agrupaciones, ["dia", "semana"]);
 });

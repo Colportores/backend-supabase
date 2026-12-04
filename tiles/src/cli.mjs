@@ -207,8 +207,9 @@ async function comandoPublicar(opciones) {
     }
 
     // Departamentos y todo Uruguay: solo a pedido (`--solo departamentos|uruguay`), con los rectángulos de la lista
-    // fija de datos/uruguay-osm.json (no de public.ciudad). Un archivo de estos pesa cientos de MB: con el tope de
-    // 50 MB del plan Free no entran y la corrida falla en voz alta (el tope de Pro es de backend-supabase#68).
+    // fija de datos/uruguay-osm.json (no de public.ciudad). Con el tope de 50 MB del plan Free («Límite Pro», 30/11):
+    // cada departamento en un archivo (pesan 5-16 MB; si uno no entra, falla en voz alta) y todo Uruguay (191 MB)
+    // partido en archivos de 50 MB. Uruguay en un solo archivo, con Pro, es de backend-supabase#328.
     if (nivelAmplio) {
       const catalogoUruguay = await leerCatalogo(CATALOGO_URUGUAY);
       const ambitos = nivelAmplio === 'uruguay' ? [uruguayPublicable(catalogoUruguay)] : departamentosPublicables(catalogoUruguay);

@@ -16,7 +16,7 @@ import {
   type Operacion,
   type Pagina,
 } from "./pdf.ts";
-import { type Ambito, armarReporte } from "./reporte.ts";
+import { type Ambito, armarReporte, soloLasColumnas } from "./reporte.ts";
 
 const HOY = "2026-10-21";
 const CONTEXTO = { granularidad: "semana", hoy: HOY, campania: "Campaña de otoño" } as const;
@@ -125,8 +125,8 @@ Deno.test("pdf · nada se dibuja fuera de los márgenes de la hoja", async () =>
   for (const pagina of maquetar(await reporteDe(colportores), CONTEXTO, m)) {
     for (const op of pagina.operaciones) {
       const [x0, y0, x1, y1] = limites(op, m);
-      assert(x0 >= 39 && x1 <= 595.28 - 39, `x fuera de los márgenes: ${JSON.stringify(op)}`);
-      assert(y0 >= 39 && y1 <= 842 - 39, `y fuera de los márgenes: ${JSON.stringify(op)}`);
+      assert(x0 >= 39 && x1 <= pagina.ancho - 39, `x fuera de los márgenes: ${JSON.stringify(op)}`);
+      assert(y0 >= 39 && y1 <= pagina.alto - 39, `y fuera de los márgenes: ${JSON.stringify(op)}`);
     }
   }
 });
@@ -153,7 +153,7 @@ Deno.test("pdf · un nombre larguísimo en la tabla no rompe la maqueta", async 
   for (const pagina of maquetar(await reporteDe([largo]), CONTEXTO, m)) {
     for (const op of pagina.operaciones) {
       const [x0, , x1] = limites(op, m);
-      assert(x0 >= 39 && x1 <= 595.28 - 39, JSON.stringify(op));
+      assert(x0 >= 39 && x1 <= pagina.ancho - 39, JSON.stringify(op));
     }
   }
 });
@@ -171,9 +171,34 @@ Deno.test("pdf · letras que la tipografía no trae se cambian por una parecida 
   assert(textos.some((t) => t.startsWith("Lukasz ?") && t.includes("Ýñigo<script>&amp;")), JSON.stringify(textos));
 });
 
+Deno.test("pdf · con las nueve columnas la hoja va apaisada y cada encabezado entra en su columna; con cinco o menos, de pie", async () => {
+  const m = await medidor();
+  const completo = await reporteDe();
+  assertEquals(completo.tabla.columnas.length, 9);
+  const apaisadas = maquetar(completo, CONTEXTO, m);
+  for (const pagina of apaisadas) assertEquals([Math.round(pagina.ancho), Math.round(pagina.alto)], [842, 595]);
+  // Los encabezados de la tabla (en negrita, de 7 puntos o menos) no se pisan entre sí: cada uno cae dentro de su columna.
+  const encabezados = apaisadas[0].operaciones.flatMap((o) =>
+    o.tipo === "texto" && o.fuente === "negrita" && o.tam <= 7 && o.alinear === "der" ? [o] : []
+  );
+  assert(encabezados.length >= 9, `faltan encabezados: ${encabezados.length}`);
+  const bordes = encabezados.map((o) => [o.x - m.medir(o.fuente, o.tam, o.texto), o.x, o.y] as const);
+  for (const [a, [izq, der, y]] of bordes.entries()) {
+    for (const [b, [izq2, der2, y2]] of bordes.entries()) {
+      if (a >= b || Math.abs(y - y2) > 1) continue; // solo los de la misma línea
+      assert(der <= izq2 || der2 <= izq, `los encabezados ${a} y ${b} se pisan: ${izq}-${der} y ${izq2}-${der2}`);
+    }
+  }
+  // Con cinco columnas o menos entra de pie, como siempre.
+  const pocas = soloLasColumnas(completo, ["horas", "presentaciones", "ventas", "monto"]);
+  for (const pagina of maquetar(pocas, CONTEXTO, m)) {
+    assertEquals([Math.round(pagina.ancho), Math.round(pagina.alto)], [595, 842]);
+  }
+});
+
 Deno.test("pdf · el archivo es un PDF válido, de A4, con título, autor e idioma, que se vuelve a abrir", async () => {
   const bytes = await crearInformePdf(
-    await reporteDe(),
+    soloLasColumnas(await reporteDe(), ["horas", "presentaciones", "ventas", "monto"]),
     CONTEXTO,
     "reportes-todas-las-ciudades-semanas-2026-10-21.pdf",
   );

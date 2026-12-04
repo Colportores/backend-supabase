@@ -3,12 +3,13 @@
 // docs/mapas-tiles.md § «El catálogo».
 
 import { createHash } from 'node:crypto';
-import { MAX_BYTES } from './politica.mjs';
+import { MAX_BYTES_POR_NIVEL, SE_PARTE_POR_NIVEL } from './politica.mjs';
 
 export const VERSION_CATALOGO = 1;
 
 /**
- * Del más chico al más grande, como `NivelCobertura` de la app. Departamento y Uruguay: #68.
+ * Del más chico al más grande, como `NivelCobertura` de la app. Departamento y Uruguay se cortan de la lista fija
+ * de OSM (`uruguay.mjs`, backend-supabase#139); tope y partición por nivel en `politica.mjs` (backend-supabase#68).
  * `zona` figura por orden, pero **el catálogo no lleva paquetes de zona**: el catálogo es público y el archivo
  * de una zona muestra su rectángulo a quien lo baje (decisión de Cristian del 06/10, «Zona pública»). Cada
  * zona guarda el enlace a su paquete en `public.zona.paquete_mapa` y le llega al colportor por el sync;
@@ -146,7 +147,8 @@ export function retirarLoQueNadieReferencia(catalogo, publicados, { ahora }) {
 
 /**
  * Saca de `retirados` lo que ya no hace falta recordar: los archivos que se acaban de borrar y los
- * que ya no están en el bucket (`publicados`: [{ ruta, actualizado_en }]).
+ * que ya no están en el bucket (`publicados`: [{ ruta, actualizado_en }]). `publicados` tiene que traer los archivos
+ * de TODOS los niveles del catálogo: un retirado que no figura en la lista se da por borrado y pierde su `desde`.
  */
 export function podarRetirados(catalogo, { borrados, publicados }) {
   const hay = new Set(publicados.map((a) => a.ruta));
@@ -160,8 +162,11 @@ export function podarRetirados(catalogo, { borrados, publicados }) {
 /**
  * Lista de errores del catálogo; vacía si está bien.
  * `exigirAmbito: false` solo para un simulacro sin clave, que no puede leer public.ciudad.
+ * Cada parte se compara con el tope de su nivel (`MAX_BYTES_POR_NIVEL`: hoy 50 MB todos, «Límite Pro» del 30/11); un
+ * departamento lleva una sola parte (`SE_PARTE_POR_NIVEL`); `maxBytes`, si viene, pisa el tope de todos los niveles (los
+ * tests lo usan para no escribir archivos grandes).
  */
-export function validar(catalogo, { maxBytes = MAX_BYTES, exigirAmbito = true } = {}) {
+export function validar(catalogo, { maxBytes, exigirAmbito = true } = {}) {
   const errores = [];
   const falla = (msg) => errores.push(msg);
 
@@ -179,6 +184,7 @@ export function validar(catalogo, { maxBytes = MAX_BYTES, exigirAmbito = true } 
   }
 
   const ids = new Set();
+  let uruguay = null;
   for (const p of catalogo.paquetes) {
     const donde = `paquete ${p?.id ?? '(sin id)'}`;
     if (typeof p.id !== 'string' || p.id === '') falla(`${donde}: id falta`);
@@ -190,10 +196,25 @@ export function validar(catalogo, { maxBytes = MAX_BYTES, exigirAmbito = true } 
     if (p.ambito_id !== null && typeof p.ambito_id !== 'string') falla(`${donde}: ambito_id`);
     // La app elige su paquete por ambito_id: una ciudad sin él no la encontraría nadie.
     if (exigirAmbito && p.nivel === 'ciudad' && !p.ambito_id) falla(`${donde}: ambito_id falta (el id de public.ciudad)`);
+    // Departamento: la app (CatalogoTilesModel) lo descarta si no trae ambito_id, y lo compara con el departamento
+    // de la ciudad del colportor. Uruguay cubre cualquier lugar: no lleva ámbito (la app lo ignora) y hay uno solo.
+    if (exigirAmbito && p.nivel === 'departamento' && !p.ambito_id) falla(`${donde}: ambito_id falta (el departamento que cubre)`);
+    if (p.nivel === 'uruguay') {
+      if (p.ambito_id) falla(`${donde}: un paquete de todo Uruguay no lleva ambito_id`);
+      if (uruguay) falla(`${donde}: hay más de un paquete de todo Uruguay (${uruguay})`);
+      uruguay = p.id;
+    }
     if (!Array.isArray(p.partes) || p.partes.length < 1) {
       falla(`${donde}: sin partes`);
       continue;
     }
+    // Un departamento sale en un archivo (decisión de Cristian del 30/11, «Límite Pro»); todo Uruguay y una ciudad,
+    // en uno o más.
+    if (SE_PARTE_POR_NIVEL[p.nivel] === false && p.partes.length > 1) {
+      falla(`${donde}: un paquete de ${p.nivel} va en un solo archivo y trae ${p.partes.length} partes`);
+    }
+    // Un nivel inválido ya falló arriba: sin tope conocido, no se suma otro error por el tamaño.
+    const tope = maxBytes ?? MAX_BYTES_POR_NIVEL[p.nivel];
     let suma = 0;
     for (const parte of p.partes) {
       if (typeof parte.archivo !== 'string' || parte.archivo.startsWith('/') || parte.archivo.includes('..')) {
@@ -201,8 +222,8 @@ export function validar(catalogo, { maxBytes = MAX_BYTES, exigirAmbito = true } 
       }
       if (!Number.isInteger(parte.tamano_bytes) || parte.tamano_bytes <= 0) {
         falla(`${donde}: tamano_bytes inválido`);
-      } else if (parte.tamano_bytes > maxBytes) {
-        falla(`${donde}: una parte pesa ${parte.tamano_bytes} bytes y el tope es ${maxBytes}`);
+      } else if (tope !== undefined && parte.tamano_bytes > tope) {
+        falla(`${donde}: una parte pesa ${parte.tamano_bytes} bytes y el tope de ${p.nivel} es ${tope}`);
       } else {
         suma += parte.tamano_bytes;
       }

@@ -272,10 +272,11 @@ select pg_temp.actuar_como('01920000-0000-7000-8000-0000000051a1');
 select is((select array(select k from jsonb_object_keys(
                   (select to_jsonb(r) from public.ventas_por_ciudad_y_colportor(pg_temp.u('e1'), '2026-09-07', '2026-09-07', 'dia') r limit 1)) k
                  order by k collate "C")),
-          array['apellido','ciudad_id','ciudad_nombre','cobrado','cobrado_anterior','colportor_id',
+          array['apellido','bonificables','casas','ciudad_id','ciudad_nombre','cobrado','cobrado_anterior','colportor_id',
                 'en_curso','monto_anterior','monto_total','nombre','periodo_fin','periodo_inicio',
-                'presentaciones','presentaciones_anterior','ventas','ventas_anterior'],
-          'la forma de la respuesta: solo totales (sin clientes, cobros, talonarios, ubicaciones ni emails)');
+                'porcentajeNoContesta','porcentajeRechazo','presentaciones','presentaciones_anterior','ventas',
+                'ventas_anterior','visitas'],
+          'la forma de la respuesta: solo totales (sin clientes, cobros, talonarios, ubicaciones ni emails; las cifras de la 0215 son cuentas)');
 select pg_temp.actuar_como_servidor();
 
 select is((select p.prosecdef from pg_proc p where p.oid = 'public.ventas_por_ciudad_y_colportor(uuid,date,date,text,uuid,uuid[])'::regprocedure),
