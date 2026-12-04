@@ -9,8 +9,10 @@ import {
   NOMBRE_SIN_ZONA,
   RespuestaInesperada,
   sinDatosDesde,
+  TOPE_DIAS_POR_PERIODOS,
   TOPE_FILAS,
 } from "./datos.ts";
+import { diasEntre, lunesDe, sumarDias } from "./fechas.ts";
 
 const HOY = "2026-10-21";
 
@@ -280,7 +282,15 @@ Deno.test("datos · lo que se lee no incluye nada de clientes: solo los campos d
   ]);
   for (const l of llamadas) assertEquals(permitidas.has(l.nombre), true, l.nombre);
   const colportor = datos?.ciudades[0].colportores[0];
-  assertEquals(Object.keys(colportor ?? {}).sort(), ["horasPorDia", "id", "nombre", "sinDatosDesde", "ventasPorDia"]);
+  assertEquals(Object.keys(colportor ?? {}).sort(), [
+    "horasPorDia",
+    "id",
+    "nombre",
+    "sinDatosDesde",
+    "ventasPorDia",
+    "visitasPorDia",
+    "visitasPorPeriodo",
+  ]);
 });
 
 Deno.test("datos · una fila de horas con jornadas = 0 (existe por el período anterior) no cuenta como día con datos ni como 0 horas", async () => {
@@ -300,4 +310,141 @@ Deno.test("datos · una fila de horas con jornadas = 0 (existe por el período a
   };
   const datos = await leerDatos(conFilaEnCero, null, HOY);
   assertEquals(Object.keys(datos?.ciudades[0].colportores[0].horasPorDia ?? {}), ["2026-10-06"]);
+});
+
+// --- las cifras de casas (backend-supabase#331) -------------------------------------------------------------------------------
+
+Deno.test("datos · con «Días» las cifras de casas salen de las mismas filas por día, sin pedir nada más", async () => {
+  const ana = colportorQueTrabaja(1, "Ana", "Pérez", "2026-10-06", "2026-10-07", {
+    casas: { dia: { "2026-10-06": [10, 8, 12.5, null, 2] } },
+  });
+  const { llamar, llamadas } = rpcDe(mundoVacio({ colportores: [ana] }));
+  const datos = await leerDatos(llamar, null, HOY, "dia");
+  const ventas = llamadas.filter((l) => l.nombre === "ventas_por_ciudad_y_colportor");
+  assertEquals(ventas.map((l) => l.argumentos.p_agrupar), ["dia"]);
+  const lectura = datos?.ciudades[0].colportores[0].visitasPorPeriodo;
+  assertEquals(lectura?.["2026-10-06"], {
+    visitas: 10,
+    casas: 8,
+    porcentajeRechazo: 12.5,
+    porcentajeNoContesta: null,
+    bonificables: 2,
+  });
+  // Un día con ventas y sin cifras de casas: la RPC las manda en cero y sin porcentajes (no hubo casas sobre qué calcular).
+  assertEquals(lectura?.["2026-10-07"], {
+    visitas: 0,
+    casas: 0,
+    porcentajeRechazo: null,
+    porcentajeNoContesta: null,
+    bonificables: 0,
+  });
+});
+
+Deno.test("datos · con «Semanas» y «Meses» las cifras de casas se piden por semana o por mes: no se arman sumando días", async () => {
+  const ana = colportorQueTrabaja(1, "Ana", "Pérez", "2026-10-06", "2026-10-07", {
+    casas: {
+      semana: { "2026-10-05": [24, 16, 25, 12.5, 4] },
+      mes: { "2026-10-01": [60, 40, 20, 22.5, 12] },
+    },
+  });
+  for (
+    const [granularidad, inicio, esperado] of [
+      ["semana", "2026-10-05", 24],
+      ["mes", "2026-10-01", 60],
+    ] as const
+  ) {
+    const { llamar, llamadas } = rpcDe(mundoVacio({ colportores: [ana] }));
+    const datos = await leerDatos(llamar, null, HOY, granularidad);
+    const pedidos = llamadas.filter((l) => l.nombre === "ventas_por_ciudad_y_colportor").map((l) => l.argumentos);
+    assertEquals(pedidos.map((p) => p.p_agrupar), ["dia", granularidad]);
+    assertEquals(pedidos[1], {
+      p_campania_id: CAMPANIA,
+      p_desde: "2026-10-05",
+      p_hasta: HOY,
+      p_agrupar: granularidad,
+      p_ciudad_id: null,
+      p_colportor_ids: null,
+    });
+    const lectura = datos?.ciudades[0].colportores[0].visitasPorPeriodo ?? {};
+    assertEquals(Object.keys(lectura), [inicio]);
+    assertEquals(lectura[inicio].visitas, esperado);
+  }
+});
+
+Deno.test("datos · una campaña larga se pide por semanas en tramos que empiezan en un lunes y no se pisan", async () => {
+  // Del lunes 06/01/2025 a hoy hay 654 días: más de lo que se pide de una vez por semana (la RPC sube el rango a semanas completas).
+  const semanas: Record<string, [number, number, number | null, number | null, number]> = {};
+  for (let lunes = "2025-01-06"; lunes <= "2026-10-19"; lunes = sumarDias(lunes, 7)) semanas[lunes] = [1, 1, 0, 100, 0];
+  const ana = colportorQueTrabaja(1, "Ana", "Pérez", "2025-01-06", "2025-01-07", { casas: { semana: semanas } });
+  const { llamar, llamadas } = rpcDe(mundoVacio({
+    campanias: [{ id: CAMPANIA, nombre: "C", fecha_inicio: "2025-01-06", fecha_fin: null }],
+    colportores: [ana],
+  }));
+  const datos = await leerDatos(llamar, null, HOY, "semana");
+  const pedidos = llamadas.filter((l) =>
+    l.nombre === "ventas_por_ciudad_y_colportor" && l.argumentos.p_agrupar === "semana"
+  )
+    .map((l) => [l.argumentos.p_desde as string, l.argumentos.p_hasta as string]);
+  assertEquals(pedidos.length >= 2, true);
+  for (const [desde, hasta] of pedidos) {
+    assertEquals(diasEntre(desde, hasta) + 1 <= TOPE_DIAS_POR_PERIODOS, true, `${desde} a ${hasta}`);
+    // Cada tramo empieza en un lunes (el primero, en el primer día de la campaña, que también lo es): la RPC no repite semanas.
+    assertEquals(lunesDe(desde), desde);
+  }
+  const lectura = datos?.ciudades[0].colportores[0].visitasPorPeriodo ?? {};
+  assertEquals(Object.keys(lectura).length, Object.keys(semanas).length);
+});
+
+Deno.test("datos · una respuesta por semana cortada por el tope de filas se parte en un lunes; con una sola semana, error", async () => {
+  // 600 colportores × 2 semanas = 1200 filas: PostgREST corta en 1000.
+  const dos = Array.from(
+    { length: 600 },
+    (_, i) =>
+      colportorQueTrabaja(i, `N${i}`, `A${String(i).padStart(3, "0")}`, "2026-10-05", "2026-10-05", {
+        casas: { semana: { "2026-10-05": [1, 1, 0, 0, 0], "2026-10-12": [2, 2, 0, 0, 0] } },
+      }),
+  );
+  const { llamar, llamadas } = rpcDe(mundoVacio({ colportores: dos }));
+  const datos = await leerDatos(llamar, null, HOY, "semana");
+  const todos = datos?.ciudades.flatMap((c) => c.colportores) ?? [];
+  assertEquals(todos.length, 600);
+  for (const c of todos) assertEquals(Object.keys(c.visitasPorPeriodo ?? {}).sort(), ["2026-10-05", "2026-10-12"]);
+  const semanales = llamadas.filter((l) =>
+    l.nombre === "ventas_por_ciudad_y_colportor" && l.argumentos.p_agrupar === "semana"
+  );
+  assertEquals(semanales.length >= 3, true);
+
+  // Una sola semana con el tope de filas no se puede partir: error, nunca datos a medias.
+  const una = Array.from(
+    { length: TOPE_FILAS },
+    (_, i) =>
+      colportorQueTrabaja(i, `N${i}`, `A${i}`, "2026-10-05", "2026-10-05", {
+        casas: { semana: { "2026-10-05": [1, 1, 0, 0, 0] } },
+      }),
+  );
+  await assertRejects(
+    () =>
+      leerDatos(
+        rpcDe(mundoVacio({
+          colportores: una,
+          campanias: [{ id: CAMPANIA, nombre: "C", fecha_inicio: "2026-10-05", fecha_fin: "2026-10-11" }],
+        })).llamar,
+        null,
+        "2026-10-11",
+        "semana",
+      ),
+    RespuestaInesperada,
+    "puede estar cortada",
+  );
+});
+
+Deno.test("datos · una fila de ventas sin las cifras de casas (la RPC vieja) es un contrato roto, no ceros", async () => {
+  const ana = colportorQueTrabaja(1, "Ana", "Pérez", "2026-10-06", "2026-10-06");
+  const { llamar } = rpcDe(mundoVacio({ colportores: [ana] }));
+  const sinCasas: typeof llamar = async (nombre, argumentos) => {
+    const filas = await llamar(nombre, argumentos);
+    if (nombre !== "ventas_por_ciudad_y_colportor") return filas;
+    return (filas as Record<string, unknown>[]).map(({ visitas: _v, ...resto }) => resto);
+  };
+  await assertRejects(() => leerDatos(sinCasas, null, HOY), RespuestaInesperada, "`visitas` no es un número");
 });

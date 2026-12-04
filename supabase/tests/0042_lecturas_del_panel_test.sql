@@ -161,8 +161,8 @@ select is((select pg_get_function_result('public.zonas_de_ciudad(uuid,uuid)'::re
           'zonas_de_ciudad(): la forma de la respuesta (sin email, sin clientes, sin personas)');
 
 select is((select pg_get_function_result('public.colportores_de_campania(uuid,integer,integer)'::regprocedure)),
-          'TABLE(usuario_id uuid, nombre text, apellido text, zona_id uuid, zona_nombre text, suspendido boolean, email text, estado text)',
-          'colportores_de_campania(): la forma de la respuesta no cambió al alinear el criterio');
+          'TABLE(usuario_id uuid, nombre text, apellido text, zona_id uuid, zona_nombre text, suspendido boolean, email text, estado text, cuenta_dada_de_baja_en timestamp with time zone, cuenta_dada_de_baja_origen text)',
+          'colportores_de_campania(): las columnas de antes no cambiaron al alinear el criterio (0219 sumó dos al final)');
 select is((select pg_get_function_result('public.zonas_asignables(uuid)'::regprocedure)),
           'TABLE(id uuid, nombre text, de_esta_campania boolean)',
           'zonas_asignables(): la forma de la respuesta no cambió al alinear el criterio');
@@ -359,8 +359,9 @@ select results_eq(
 select results_eq(
   $$ select usuario_id from public.colportores_de_campania('01920000-0000-7000-8000-0000000042e1') order by apellido, nombre, usuario_id $$,
   $$ values ('01920000-0000-7000-8000-0000000042b2'::uuid), ('01920000-0000-7000-8000-0000000042b3'::uuid),
-            ('01920000-0000-7000-8000-0000000042b6'::uuid), ('01920000-0000-7000-8000-0000000042b1'::uuid) $$,
-  'campaña en curso: colportores_de_campania() sigue listando sus inscriptos vivos (Alfa, Beta, Sinzona, Zeta)');
+            ('01920000-0000-7000-8000-0000000042b4'::uuid), ('01920000-0000-7000-8000-0000000042b6'::uuid),
+            ('01920000-0000-7000-8000-0000000042b1'::uuid) $$,
+  'campaña en curso: colportores_de_campania() lista sus inscriptos vivos (Alfa, Beta, Borrado, Sinzona, Zeta); Borrado tiene la cuenta dada de baja y figura (0219)');
 select results_eq(
   $$ select id from public.zonas_asignables('01920000-0000-7000-8000-0000000042e1') order by nombre $$,
   $$ values ('01920000-0000-7000-8000-0000000042d1'::uuid), ('01920000-0000-7000-8000-0000000042d2'::uuid) $$,
