@@ -512,7 +512,7 @@ select * from public.historial_de_acompaniamientos(campania_id, null, 1000, 1000
 Marta saca columnas de Reportes, ordena las que quedan y cambia un gráfico; cuando vuelve a entrar, desde otra computadora, lo encuentra igual. Jorge, que coordina lo mismo y nunca cambió nada, ve lo de todos (HU-REP-002, vista 32 · K, decisión de Cristian del 30/11). Se guarda en el servidor, no en el navegador, y es de cada coordinador: no de la campaña ni de la ciudad.
 
 ```sql
-select * from public.preferencias_de_reporte();                                   -- columnas, graficos, actualizado_en ([] y [] si nunca guardó)
+select * from public.preferencias_de_reporte();                                   -- columnas, graficos, actualizado_en (ver 0223: desde ahí también el interruptor del promedio)
 select * from public.guardar_preferencias_reporte('["porCobrar","ventas"]',
   '[{"cifra":"porcentajeRechazo","tipo":"linea","periodo":"ultimas_8"}]');       -- guarda las dos listas ENTERAS y devuelve lo guardado
 select * from public.guardar_preferencias_reporte('[]', '[]');                   -- «Restablecer»: la fila queda vacía, no se borra
@@ -524,6 +524,22 @@ select * from public.guardar_preferencias_reporte('[]', '[]');                  
 - **Errores.** `42501` sin sesión o sin rol; `PR001` columnas; `PR002` gráficos; `PR003` más gráficos que el tope. Cada mensaje dice qué hacer.
 - **Informe PDF.** `informe-reportes` recibe el parámetro opcional `columnas` (las que el panel tiene en pantalla) y arma la tabla con esas: [su README](./supabase/functions/informe-reportes/README.md). La lista de columnas está en `columnas.ts` y `contrato_test.ts` la compara con la de la migración.
 - **Qué falta en docs-organizacion.** `esquema-datos.md` (la tabla deja de decir «propuesta»), «Lecturas del panel» con las dos RPC y HU-REP-002 / HU-REP-005.
+
+### Reportes recuerda «ningún gráfico» y el promedio del grupo (`0223`, backend-supabase#356, seguimiento de #325)
+
+Marta saca todos los gráficos de Reportes y quiere ver solo la tabla; además enciende «Mostrar promedio del grupo». Cuando vuelve a entrar, desde otra computadora, encuentra las dos cosas como las dejó (HU-REP-002, vista 32 · K: «La elección se recuerda» y «Quitar gráfico»). Jorge, que nunca eligió, ve los gráficos de todos y el promedio apagado.
+
+```sql
+select * from public.preferencias_de_reporte();   -- columnas, graficos, actualizado_en, mostrar_promedio_del_grupo ([], null, null, false si nunca guardó)
+select * from public.guardar_preferencias_reporte('["ventas","monto"]', '[]', true);   -- ningún gráfico + promedio encendido
+select * from public.guardar_preferencias_reporte('[]', null, false);                 -- «Restablecer»: la fila queda vacía, no se borra
+```
+
+- **«Sin elegir» contra «ninguno».** `graficos = null` es sin elegir (los gráficos de todos: lo que ve quien nunca guardó y lo que deja «Restablecer»); `graficos = []` es ninguno (solo la tabla); una lista son esos, en ese orden. Un `null` de JSON entra como `null`. `columnas` no cambia: `[]` sigue siendo las de todos.
+- **Lo ya guardado.** En 0212 un `graficos = []` quería decir «sin elegir» (no se podía guardar «ninguno»): la migración lo pasa a `null`, así nadie pierde los gráficos de todos por la actualización. Las listas con gráficos y las columnas no se tocan.
+- **El interruptor.** Columna `mostrar_promedio_del_grupo boolean not null default false`, se guarda con el resto (las tres cosas enteras). `guardar_preferencias_reporte(p_columnas, p_graficos, p_mostrar_promedio_del_grupo default false)`: quien llama con los dos argumentos de antes anda y deja el promedio apagado. La firma y el retorno cambian (drop + create); `mostrar_promedio_del_grupo` va al final de la lectura.
+- **Errores.** Los de 0212 y `PR004` (el interruptor llegó `null`: nunca se lo toma por apagado en silencio). Un PATCH directo con `graficos` `null` o `[]` pasa; con un `null` de JSON o una forma inválida, `23514`.
+- **Qué falta en docs-organizacion.** Contrato y `esquema-datos.md`: columna nueva, `null` contra `[]` en `graficos`, las dos RPC con la firma nueva, `PR004`, y HU-REP-002.
 
 ### La persona da de baja su propia cuenta (`0214`, backend-supabase#330, HU-AUTH-013, ADR-005)
 
