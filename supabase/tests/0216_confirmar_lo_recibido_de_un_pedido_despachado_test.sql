@@ -142,7 +142,8 @@ insert into public.pedido_item (id, pedido_id, producto_id, cantidad, cantidad_a
   (pg_temp.u('e4'), pg_temp.u('a2'), pg_temp.u('d1'), 2, null, 1500),
   (pg_temp.u('e5'), pg_temp.u('a3'), pg_temp.u('d1'), 1, null, 1500),
   (pg_temp.u('e6'), pg_temp.u('a4'), pg_temp.u('d1'), 1, null, 1500),
-  (pg_temp.u('e7'), pg_temp.u('a7'), pg_temp.u('d3'), 10, null, 100);
+  (pg_temp.u('e7'), pg_temp.u('a7'), pg_temp.u('d3'), 10, null, 100),
+  (pg_temp.u('ec'), pg_temp.u('a6'), pg_temp.u('d2'), 1, null, 2000);
 
 -- Tres pedidos despachados con la línea ya contada en 0 (no mueven el stock) para las horas de recepción que no son
 -- creíbles: a8 (hora futura) y a9 (anterior al despacho: salió hace 2 días), y uno que sube 5 días después (aa: salió hace
@@ -336,12 +337,13 @@ select is((select p.estado || '/' || abs(extract(epoch from (now() - interval '5
 select pg_temp.actuar_como(pg_temp.u('b1'));
 
 -- Lo que no se puede confirmar.
-select is(pg_temp.push1(pg_temp.op('12'), 'pedido_item', 'update', pg_temp.recibida(pg_temp.u('e5'), 1)) ->> 'code',
-          'RC001', 'una línea de un pedido autorizado (no despachado): invalid RC001');
-select is(pg_temp.push1(pg_temp.op('13'), 'pedido_casa_editora', 'update', pg_temp.confirma(pg_temp.u('a3'))) ->> 'code',
-          'RC001', 'el pedido autorizado no se confirma: invalid RC001');
-select is(pg_temp.mensaje_de($$ update public.pedido_casa_editora set estado = 'RECIBIDO' where id = '01920000-0000-7000-8000-0000000034a3' $$),
-          'Este pedido todavía no salió de la casa editora, así que no se puede confirmar lo recibido. Esperá a que figure como despachado.',
+-- (Desde 0221 uno AUTORIZADO sí se confirma: lo prueba 0221. Acá, el que todavía está por autorizar.)
+select is(pg_temp.push1(pg_temp.op('12'), 'pedido_item', 'update', pg_temp.recibida(pg_temp.u('ec'), 1)) ->> 'code',
+          'RC001', 'una línea de un pedido por autorizar: invalid RC001');
+select is(pg_temp.push1(pg_temp.op('13'), 'pedido_casa_editora', 'update', pg_temp.confirma(pg_temp.u('a6'))) ->> 'code',
+          'RC001', 'el pedido por autorizar no se confirma: invalid RC001');
+select is(pg_temp.mensaje_de($$ update public.pedido_casa_editora set estado = 'RECIBIDO' where id = '01920000-0000-7000-8000-0000000034a6' $$),
+          'Este pedido todavía no está autorizado, así que no se puede confirmar lo recibido. Esperá a que tu coordinador lo autorice.',
           'con el aviso de qué hacer');
 select is(pg_temp.push1(pg_temp.op('14'), 'pedido_casa_editora', 'update', pg_temp.confirma(pg_temp.u('a5'))) ->> 'code',
           'RC001', 'el cancelado tampoco');
@@ -399,7 +401,7 @@ select is(pg_temp.error_de($$ select * from public.decidir_lo_que_no_llego('0192
           'PE008 ', 'una decisión que no es una de las dos: PE008');
 select is(pg_temp.error_de($$ select * from public.decidir_lo_que_no_llego('01920000-0000-7000-8000-0000000034a1', null) $$),
           'PE008 ', 'ni vacía: PE008');
-select is(pg_temp.error_de($$ select * from public.decidir_lo_que_no_llego('01920000-0000-7000-8000-0000000034a3', 'DESCONTAR') $$),
+select is(pg_temp.error_de($$ select * from public.decidir_lo_que_no_llego('01920000-0000-7000-8000-0000000034a6', 'DESCONTAR') $$),
           'PE006 ', 'un pedido que no está recibido: PE006');
 select is(pg_temp.error_de($$ select * from public.decidir_lo_que_no_llego('01920000-0000-7000-8000-0000000034a7', 'DESCONTAR') $$),
           'PE007 ', 'uno al que no le falta nada: PE007');
@@ -463,7 +465,7 @@ select is((select (r.unidades || '/' || r.unidades_recibidas || '/' || r.monto_f
              from public.pedidos_de_campania(pg_temp.u('e1')) r where r.pedido_id = pg_temp.u('a1')),
           '27/23/1700/DESCONTAR/1700/true/true', 'la bandeja ve el pedido uno contra lo recibido');
 select is((select r.unidades_recibidas is null and r.monto_faltante is null and r.recibido_en is null
-             from public.pedidos_de_campania(pg_temp.u('e1')) r where r.pedido_id = pg_temp.u('a3')),
+             from public.pedidos_de_campania(pg_temp.u('e1')) r where r.pedido_id = pg_temp.u('a6')),
           true, 'y uno que no está recibido no trae nada de eso');
 select is((select jsonb_agg(jsonb_build_array(r.cantidad, r.cantidad_autorizada, r.cantidad_recibida) order by r.producto_nombre)
              from public.pedido_lineas(pg_temp.u('a1')) r),

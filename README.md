@@ -575,6 +575,30 @@ Mariela confirmó 25 de los 26 libros de un pedido (queda `RECIBIDO`) y la coord
 - **Lo que lee el panel.** `pedidos_de_campania` suma al final `monto_llegado_tarde`, `monto_devuelto`, `monto_por_llegar` y `unidades_por_llegar` (`unidades_recibidas` incluye lo que llegó tarde); `pedido_lineas`, `cantidad_recibida_tarde`, `falta_llegar` y `recibido_tarde_en` («Llegó» con esa fecha). El pull baja `falta_llegar`, `cantidad_recibida_tarde` y `recibido_tarde_en` por línea, y `monto_llegado_tarde` y `monto_devuelto` por pedido.
 - **Qué falta en docs-organizacion.** `esquema-datos.md` (columnas), el contrato («Sin publicar»: `cantidad_recibida_tarde`, `RC005`, el reparto del saldo) y HU-STK-003.
 
+### Confirmar lo recibido desde `AUTORIZADO` y el alta del coordinador a nombre del colportor (`0221`, backend-supabase#350, HU-STK-009 y HU-STK-001)
+
+El pedido usa tres estados, «Por autorizar → Autorizado → Recibido» ([decisión de Cristian, 03/12](https://github.com/Colportores/docs-organizacion/issues/249)): `DESPACHADO` queda en el `CHECK` y en el código, sin usar. Valentina cuenta lo que llegó de un pedido `AUTORIZADO` y lo confirma desde el teléfono, aunque no tenga señal; Laura, la coordinadora, carga en el panel el pedido que Joaquín le pidió por teléfono y lo autoriza en el mismo paso (`BORRADOR → AUTORIZADO`, sin «Por autorizar»; [decisión de Cristian, 04/12](https://github.com/Colportores/docs-organizacion/issues/249#issuecomment-7399679829)).
+
+```sql
+-- El teléfono sube igual que en 0216 (las líneas ANTES que el pedido), ahora también desde AUTORIZADO:
+--   pedido_item          update { id, cantidad_recibida }
+--   pedido_casa_editora  update { id, estado: 'RECIBIDO', recibido_en }
+-- El panel (vista 35, 35 B·01 a B·04):
+select * from public.colportores_para_pedir(campania_id);      -- a quién, con su cuenta y su stock
+select * from public.productos_para_pedir();                    -- qué, con el costo de la casa editora
+select * from public.cargar_pedido_a_nombre_del_colportor(colportor_id, '[{"producto_id":"…","cantidad":2}]'::jsonb,
+                                                          'me lo pidió por teléfono', false);   -- true = autorizarlo ya
+select * from public.cargar_pedido_a_nombre_del_colportor(colportor_id, lineas, nota, true, borrador_id);  -- volver a guardar o autorizar
+select * from public.eliminar_borrador_de_pedido(borrador_id);
+select * from public.deshacer_decision_de_pedido(pedido_id);   -- 8 s; el del coordinador vuelve a BORRADOR
+```
+- **Desde `AUTORIZADO`.** `RC001` pasa a ser «el pedido no está `AUTORIZADO` ni `DESPACHADO`». Las demás reglas de 0216 no cambian (solo la dueña, sin comparar versión, de 0 a lo autorizado, `RC002`/`RC003`/`RC004`, idempotente). Sin `despachado_en`, `recibido_en` solo se mide contra el futuro (5 minutos): contra qué se mide por abajo está pendiente (docs-organizacion#249, P1).
+- **El borrador.** `origen = COORDINADOR`, `coordinador_id` = quien lo carga, `BORRADOR`. No suma deuda y la colportora no lo ve: la política de lectura de `pedido_casa_editora` se lo esconde, así que no baja en el pull (ni sus líneas). La baja es lógica (`deleted_at` del pedido y de sus líneas). Lo lista `pedidos_de_campania` (estado `BORRADOR`) solo a quien lo cargó, con `nota` al final; `pedido_contexto` da `deuda_con_pedido` y `supera_limite_por` también en borrador.
+- **La nota.** `pedido_casa_editora.nota` (hasta 500, opcional, del servidor): «me lo pidió por teléfono».
+- **Autorizar al cargarlo.** Suma `monto_autorizado = monto_total` a la deuda, deja `pedido_autorizado` en `audit_log` y la colportora recibe el aviso y el pedido en el pull; lo confirma como recibido igual que uno suyo. El límite de deuda solo avisa (`supera_limite_por`). Un reintento de quien ya lo autorizó con lo mismo devuelve `ya_estaba`.
+- **Errores nuevos.** `PE010` colportor sin campaña, `PE011` líneas, `PE012` nota de más de 500, `PE013` no es un borrador del coordinador; `42501` sin permiso.
+- **Qué falta en docs-organizacion.** Los nombres van al esquema y al contrato en docs-organizacion#258.
+
 ## El cobro: tarjeta, transferencia y anulación (0072)
 
 Desde la migración `0072` (backend-supabase#133, decisiones de Cristian del 23/10 en front-colportores-mobile#164 y #168: «Datos cobro», «Anulación» y «Anular 72 h») `cobranza`:

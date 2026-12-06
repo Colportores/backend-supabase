@@ -320,12 +320,12 @@ select is((select array(select k from jsonb_object_keys(pg_temp.tab('e1')) k ord
           array['calculado_a','ciudades','es_hoy','fecha','pendientes','sin_zona','total'],
           'la forma de la respuesta: las claves de primer nivel');
 select is((select array(select k from jsonb_object_keys(pg_temp.tab('e1') -> 'total') k order by k collate "C")),
-          array['cantidad_colportores','en_jornada','horas','monto_total','presentaciones','ventas'],
-          'la forma del total');
+          array['avance_libros','cantidad_colportores','en_jornada','horas','meta_libros','monto_total','presentaciones','ventas'],
+          'la forma del total (0220 suma meta_libros y avance_libros)');
 select is((select array(select k from jsonb_object_keys(pg_temp.tab('e1') -> 'ciudades' -> 0) k order by k collate "C")),
-          array['cantidad_colportores','ciudad_id','colportores','en_jornada','horas','monto_total','nombre',
-                'presentaciones','ventas'],
-          'la forma de una ciudad');
+          array['avance_libros','cantidad_colportores','ciudad_id','colportores','en_jornada','horas','meta_libros','monto_total',
+                'nombre','presentaciones','ventas'],
+          'la forma de una ciudad (0220 suma meta_libros y avance_libros)');
 select is((select array(select k from jsonb_object_keys(pg_temp.tab('e1') -> 'ciudades' -> 0 -> 'colportores' -> 0) k order by k collate "C")),
           array['apellido','colportor_id','estado','horas','monto_total','nombre','presentaciones','ultimo_push_at','ventas'],
           'la forma de un colportor: solo cifras (sin clientes, ubicaciones, talonarios ni emails)');
