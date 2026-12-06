@@ -327,10 +327,10 @@ select is((select array(select k from jsonb_object_keys(pg_temp.tab('e1') -> 'ci
                 'nombre','presentaciones','ventas'],
           'la forma de una ciudad (0220 suma meta_libros y avance_libros)');
 select is((select array(select k from jsonb_object_keys(pg_temp.tab('e1') -> 'ciudades' -> 0 -> 'colportores' -> 0) k order by k collate "C")),
-          array['apellido','colportor_id','estado','horas','monto_total','nombre','presentaciones','ultimo_push_at','ventas'],
-          'la forma de un colportor: solo cifras (sin clientes, ubicaciones, talonarios ni emails)');
+          array['apellido','colportor_id','estado','horas','jornada_desde','monto_total','nombre','presentaciones','ultimo_push_at','ventas'],
+          'la forma de un colportor: solo cifras y la hora de su jornada abierta (0224; sin clientes, ubicaciones, talonarios ni emails)');
 select is((select array(select k from jsonb_object_keys(pg_temp.tab('e1') -> 'sin_zona' -> 0) k order by k collate "C")),
-          array['apellido','colportor_id','estado','inscripcion_de_baja','inscripto_at','nombre','ultimo_push_at'],
+          array['apellido','colportor_id','estado','inscripcion_de_baja','inscripto_at','jornada_desde','nombre','ultimo_push_at'],
           'la forma de un colportor sin zona: sin cifras');
 select pg_temp.actuar_como_servidor();
 

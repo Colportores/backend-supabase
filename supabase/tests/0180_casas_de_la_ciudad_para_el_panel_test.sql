@@ -159,7 +159,7 @@ insert into public.espacio_persona (id, espacio_id, persona_id, created_by) valu
 -- 1. Forma y privilegios
 -- ---------------------------------------------------------------------------
 select is((select pg_get_function_result('public.casas_de_la_ciudad(uuid,uuid,uuid,integer)'::regprocedure)),
-          'TABLE(ubicacion_id uuid, lat double precision, lon double precision, tipo text, estado text, ultimo_cambio timestamp with time zone, zona_id uuid, zona_nombre text, calle text, numero text, registrada_por uuid, registrada_por_nombre text, registrada_por_apellido text)',
+          'TABLE(ubicacion_id uuid, lat double precision, lon double precision, tipo text, estado text, ultimo_cambio timestamp with time zone, zona_id uuid, zona_nombre text, calle text, numero text, registrada_por uuid, registrada_por_nombre text, registrada_por_apellido text, ultima_visita timestamp with time zone)',
           'casas_de_la_ciudad(): la forma de la respuesta (la ubicación, la zona, la dirección y quién la registró; sin personas, importes ni notas)');
 select is((select p.prosecdef from pg_proc p where p.oid = 'public.casas_de_la_ciudad(uuid,uuid,uuid,integer)'::regprocedure),
           true, 'es SECURITY DEFINER');

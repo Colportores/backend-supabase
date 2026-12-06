@@ -181,11 +181,11 @@ select is((select array(select k from jsonb_object_keys(pg_temp.tab() -> 'ciudad
 select is((select array(select k from jsonb_object_keys(c.value -> 'colportores' -> 0) k order by k collate "C")
              from jsonb_array_elements(pg_temp.tab() -> 'ciudades') c(value)
             where (c.value ->> 'ciudad_id')::uuid = pg_temp.u('c1')),
-          array['apellido','colportor_id','estado','horas','monto_total','nombre','presentaciones','ultimo_push_at','ventas'],
-          'la fila de un colportor no cambia: la meta no se muestra por persona');
+          array['apellido','colportor_id','estado','horas','jornada_desde','monto_total','nombre','presentaciones','ultimo_push_at','ventas'],
+          'la fila de un colportor solo suma jornada_desde (0224): la meta no se muestra por persona');
 select is((select array(select k from jsonb_object_keys(pg_temp.tab() -> 'sin_zona' -> 0) k order by k collate "C")),
-          array['apellido','colportor_id','estado','inscripcion_de_baja','inscripto_at','nombre','ultimo_push_at'],
-          'la fila de sin_zona no cambia');
+          array['apellido','colportor_id','estado','inscripcion_de_baja','inscripto_at','jornada_desde','nombre','ultimo_push_at'],
+          'la fila de sin_zona solo suma jornada_desde (0224)');
 select pg_temp.actuar_como_servidor();
 
 -- ---------------------------------------------------------------------------
