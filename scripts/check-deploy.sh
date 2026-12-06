@@ -10,6 +10,8 @@
 #   6. el respaldo cifrado de producción (backend-supabase#329): release.yml lo hace ANTES de aplicar las migraciones,
 #      las migraciones dependen de que haya salido bien, los volcados no pasan por artefactos ni por caché y las
 #      pruebas del respaldo (scripts/respaldo_test.sh) pasan.
+#   7. producción sin datos de la demo (backend-supabase#345): ninguna migración lleva marcas de la demo, el chequeo de solo
+#      lectura existe, release.yml lo corre al final del despliegue y ni él ni el listado escriben nada.
 set -euo pipefail
 
 cd "$(dirname "$0")/.."
@@ -74,6 +76,24 @@ done
 if codigo scripts/respaldo-produccion.sh | grep -n -E 'dump .*(-f|--file)[ =]|>[[:space:]]*"?\$dir/[a-z]+\.sql"?([[:space:]]|$)' >&2; then
   falla "scripts/respaldo-produccion.sh no puede escribir un volcado en claro: tiene que pasar por age"
 fi
+
+# Producción sin datos de la demo (#345). Las marcas de lo que es de la demo (supabase/seed-demo/, supabase/seed.sql):
+# ids 5eed0000-/dede0000-/09990000-0000-7000- y correos @example.com. Una migración corre en producción: no puede traerlas.
+if grep -n -i -E '(5eed0000|dede0000|09990000)-0000-7000-|@example\.com' supabase/migrations/*.sql >&2; then
+  falla "una migración lleva marcas de la demo (ids de las cargas de demo o correos @example.com): producción tiene que quedar sin datos de la demo (#345)"
+fi
+for chq in supabase/chequeos/produccion-sin-demo.sql supabase/chequeos/produccion-sin-demo-consulta.sql supabase/chequeos/produccion-listar.sql; do
+  if [ ! -f "$chq" ]; then
+    falla "falta $chq (#345)"
+    continue
+  fi
+  # Solo lectura: sin una sola sentencia que escriba (los comentarios del SQL pueden nombrarlas).
+  if grep -v -E '^[[:space:]]*--' "$chq" | grep -n -i -E '\b(insert|update|delete|truncate|drop|alter|create|grant|revoke|copy|vacuum|reindex)\b' >&2; then
+    falla "$chq tiene que ser de solo lectura: ver líneas de arriba"
+  fi
+done
+codigo "$rel" | grep -q 'supabase db query --linked -f supabase/chequeos/produccion-sin-demo.sql' \
+  || falla "$rel tiene que correr supabase/chequeos/produccion-sin-demo.sql al final del despliegue (#345)"
 
 # [db.seed] enabled = false
 seed="$(awk '/^\[db\.seed\]/{s=1;next} /^\[/{s=0} s && /^[[:space:]]*enabled[[:space:]]*=/{gsub(/[[:space:]]/,""); print; exit}' supabase/config.toml)"
