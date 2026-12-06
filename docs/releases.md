@@ -319,7 +319,7 @@ clasifica a mano con el listado.
 
 ```bash
 scripts/produccion-limpia.sh listar     # tablas con filas, buckets, carpetas de Storage y tamaños
-scripts/produccion-limpia.sh chequear   # el mismo chequeo del deploy, a mano
+scripts/produccion-limpia.sh chequear   # el mismo chequeo del deploy, a mano (como SELECT: --read-only no acepta el DO)
 ```
 
 El listado (`supabase/chequeos/produccion-listar.sql`, un solo `SELECT`) devuelve una fila por tabla con filas

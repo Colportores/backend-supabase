@@ -82,7 +82,7 @@ fi
 if grep -n -i -E '(5eed0000|dede0000|09990000)-0000-7000-|@example\.com' supabase/migrations/*.sql >&2; then
   falla "una migración lleva marcas de la demo (ids de las cargas de demo o correos @example.com): producción tiene que quedar sin datos de la demo (#345)"
 fi
-for chq in supabase/chequeos/produccion-sin-demo.sql supabase/chequeos/produccion-listar.sql; do
+for chq in supabase/chequeos/produccion-sin-demo.sql supabase/chequeos/produccion-sin-demo-consulta.sql supabase/chequeos/produccion-listar.sql; do
   if [ ! -f "$chq" ]; then
     falla "falta $chq (#345)"
     continue
