@@ -6,8 +6,8 @@
 --   1. forma: una fila por coordinador, baja lógica, sin DELETE, RLS prendida, solo nube (no está en sync.entidad);
 --   2. la validación (la misma que el panel): lista conocida de columnas y de cifras, tipos, períodos, sin claves de más ni de
 --      menos, sin repetidos, tope de gráficos; nada se recorta en silencio;
---   3. leer sin haber guardado nada devuelve [] y [] (lo de todos); guardar y volver a leer devuelve lo mismo, en el mismo orden;
---   4. «Restablecer» (guardar [] y []) deja la fila vacía, sin borrarla; una fila dada de baja vuelve al guardar;
+--   3. leer sin haber guardado nada devuelve [] y null (lo de todos; desde 0223 el null de gráficos es «sin elegir» y [] es «ninguno»); guardar y volver a leer devuelve lo mismo, en el mismo orden;
+--   4. «Restablecer» (guardar [] y null) deja la fila vacía, sin borrarla; una fila dada de baja vuelve al guardar;
 --   5. RLS: Jorge no ve ni pisa lo de Marta (RPC y tabla directa); un ADMIN sin rol de coordinador, un colportor, una cuenta
 --      suspendida y quien no tiene sesión no leen ni escriben;
 --   6. un error de validación no cambia lo ya guardado; un PATCH directo con forma inválida también se rechaza.
@@ -86,7 +86,7 @@ update public.usuario set suspendido_en = now() where id = pg_temp.u('f1');
 select has_table('public', 'preferencia_reportes_coordinador', 'la tabla existe');
 select col_not_null('public', 'preferencia_reportes_coordinador', 'usuario_id', 'el dueño es obligatorio');
 select col_has_default('public', 'preferencia_reportes_coordinador', 'columnas', 'columnas nace vacía');
-select col_has_default('public', 'preferencia_reportes_coordinador', 'graficos', 'graficos nace vacío');
+select col_is_null('public', 'preferencia_reportes_coordinador', 'graficos', 'graficos admite null: sin elegir (0223; en 0212 nacía [])');
 select is((select count(*)::int from pg_constraint
             where conrelid = 'public.preferencia_reportes_coordinador'::regclass and contype = 'u'
               and conname = 'preferencia_reportes_coordinador_usuario_key'), 1, 'una fila por coordinador (usuario_id único)');
@@ -96,8 +96,8 @@ select is((select count(*)::int from sync.entidad where tabla = 'public.preferen
 select is(has_table_privilege('authenticated', 'public.preferencia_reportes_coordinador', 'delete'), false, 'nadie borra la fila (baja lógica)');
 select is(has_table_privilege('anon', 'public.preferencia_reportes_coordinador', 'select'), false, 'anon no lee');
 select is(has_function_privilege('anon', 'public.preferencias_de_reporte()', 'execute'), false, 'anon no lee por la RPC');
-select is(has_function_privilege('anon', 'public.guardar_preferencias_reporte(jsonb, jsonb)', 'execute'), false, 'anon no guarda por la RPC');
-select is(has_function_privilege('authenticated', 'public.guardar_preferencias_reporte(jsonb, jsonb)', 'execute'), true, 'authenticated sí');
+select is(has_function_privilege('anon', 'public.guardar_preferencias_reporte(jsonb, jsonb, boolean)', 'execute'), false, 'anon no guarda por la RPC');
+select is(has_function_privilege('authenticated', 'public.guardar_preferencias_reporte(jsonb, jsonb, boolean)', 'execute'), true, 'authenticated sí');
 select is(has_function_privilege('anon', 'public.error_de_preferencia_de_reporte(jsonb, jsonb)', 'execute'), false, 'la validación pura tampoco es de anon');
 
 -- ---------------------------------------------------------------------------
@@ -129,7 +129,8 @@ select is(public.error_de_preferencia_de_reporte('["horas","visitas","casas","pr
           'PR001', 'más columnas que las conocidas');
 
 -- gráficos
-select is(public.error_de_preferencia_de_reporte('[]', null), 'PR002', 'graficos null');
+select is(public.error_de_preferencia_de_reporte('[]', null), null, 'graficos null: sin elegir es válido (0223)');
+select is(public.error_de_preferencia_de_reporte('[]', 'null'::jsonb), 'PR002', 'graficos null de json: la tabla no lo guarda');
 select is(public.error_de_preferencia_de_reporte('[]', '{"cifra":"horas"}'), 'PR002', 'graficos que no es una lista');
 select is(public.error_de_preferencia_de_reporte('[]', '["horas"]'), 'PR002', 'un gráfico que no es un objeto');
 select is(public.error_de_preferencia_de_reporte('[]', jsonb_build_array(pg_temp.g('marte', 'barras', 'ultimas_8'))), 'PR002', 'una cifra que no existe');
@@ -151,8 +152,8 @@ select is(public.error_de_preferencia_de_reporte('[]', (select jsonb_agg(pg_temp
 -- ---------------------------------------------------------------------------
 select pg_temp.actuar_como(pg_temp.u('c1'));
 select results_eq($$select columnas, graficos, actualizado_en from public.preferencias_de_reporte()$$,
-                  $$values ('[]'::jsonb, '[]'::jsonb, null::timestamptz)$$,
-                  'Marta, que nunca guardó nada, lee [] y [] (lo de todos) y sin fecha');
+                  $$values ('[]'::jsonb, null::jsonb, null::timestamptz)$$,
+                  'Marta, que nunca guardó nada, lee [] y null (lo de todos) y sin fecha');
 select is((select count(*)::int from public.preferencias_de_reporte()), 1, 'una sola fila de respuesta aunque no haya nada guardado');
 
 select results_eq(
@@ -178,7 +179,7 @@ select is((select sync_version from public.preferencia_reportes_coordinador wher
 -- Jorge, que nunca cambió nada, no ve lo de Marta.
 select pg_temp.actuar_como(pg_temp.u('c2'));
 select results_eq($$select columnas, graficos, actualizado_en from public.preferencias_de_reporte()$$,
-                  $$values ('[]'::jsonb, '[]'::jsonb, null::timestamptz)$$, 'Jorge ve lo de todos');
+                  $$values ('[]'::jsonb, null::jsonb, null::timestamptz)$$, 'Jorge ve lo de todos');
 select is((select count(*)::int from public.preferencia_reportes_coordinador), 0, 'la tabla directa no le muestra nada de Marta');
 
 -- Jorge guarda lo suyo: lo de Marta no se mueve y se parecen solo en que cada uno ve lo propio.
@@ -190,10 +191,10 @@ select is((select count(*)::int from public.preferencia_reportes_coordinador), 1
 -- ---------------------------------------------------------------------------
 -- 4. «Restablecer» y la baja lógica
 -- ---------------------------------------------------------------------------
-select results_eq($$select columnas, graficos from public.guardar_preferencias_reporte('[]', '[]')$$, $$values ('[]'::jsonb, '[]'::jsonb)$$,
-                  '«Restablecer»: [] y []');
+select results_eq($$select columnas, graficos from public.guardar_preferencias_reporte('[]', null)$$, $$values ('[]'::jsonb, null::jsonb)$$,
+                  '«Restablecer»: [] y null (0223: [] de gráficos ya es «ninguno»)');
 select is(pg_temp.filas_de('c1'), 1, 'la fila no se borra: queda vacía');
-select results_eq($$select columnas, graficos from public.preferencias_de_reporte()$$, $$values ('[]'::jsonb, '[]'::jsonb)$$,
+select results_eq($$select columnas, graficos from public.preferencias_de_reporte()$$, $$values ('[]'::jsonb, null::jsonb)$$,
                   'y vuelve a ver lo de todos');
 select is((select deleted_at from public.preferencia_reportes_coordinador where usuario_id = pg_temp.u('c1')), null, 'sin baja');
 
@@ -202,7 +203,7 @@ select pg_temp.como_servidor();
 update public.preferencia_reportes_coordinador set columnas = '["horas"]', deleted_at = now() where usuario_id = pg_temp.u('c1');
 select pg_temp.actuar_como(pg_temp.u('c1'));
 select results_eq($$select columnas, graficos, actualizado_en from public.preferencias_de_reporte()$$,
-                  $$values ('[]'::jsonb, '[]'::jsonb, null::timestamptz)$$, 'una fila dada de baja se lee como vacía');
+                  $$values ('[]'::jsonb, null::jsonb, null::timestamptz)$$, 'una fila dada de baja se lee como vacía');
 select is((select columnas from public.guardar_preferencias_reporte('["casas"]', '[]')), '["casas"]'::jsonb, 'al guardar, vuelve');
 select is((select deleted_at from public.preferencia_reportes_coordinador where usuario_id = pg_temp.u('c1')), null, 'con la baja levantada');
 select is(pg_temp.filas_de('c1'), 1, 'sigue siendo la misma fila');
@@ -276,7 +277,7 @@ select is(pg_temp.error_de($q$select * from public.guardar_preferencias_reporte(
 select is(pg_temp.error_de($q$select * from public.guardar_preferencias_reporte('[]', (select jsonb_agg('{"cifra":"horas","tipo":"barras","periodo":"ultimas_8"}'::jsonb) from generate_series(1, 21)))$q$),
           'PR003', 'más gráficos que el tope: PR003');
 select is(pg_temp.error_de($q$select * from public.guardar_preferencias_reporte(null, '[]')$q$), 'PR001', 'columnas null: PR001');
-select is(pg_temp.error_de($q$select * from public.guardar_preferencias_reporte('[]', null)$q$), 'PR002', 'graficos null: PR002');
+select is(pg_temp.error_de($q$select * from public.guardar_preferencias_reporte('[]', '"horas"')$q$), 'PR002', 'graficos que es un texto: PR002');
 select ok(pg_temp.mensaje_de($q$select * from public.guardar_preferencias_reporte('["marte"]', '[]')$q$) like '%Restablecer%',
           'el aviso dice qué hacer: volver a elegir o «Restablecer»');
 select ok(pg_temp.mensaje_de($q$select * from public.guardar_preferencias_reporte('[]', (select jsonb_agg('{"cifra":"horas","tipo":"barras","periodo":"ultimas_8"}'::jsonb) from generate_series(1, 21)))$q$) like '%Quitá alguno%',
