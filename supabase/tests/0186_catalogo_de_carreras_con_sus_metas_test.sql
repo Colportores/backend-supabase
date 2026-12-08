@@ -150,7 +150,7 @@ reset role;
 -- Teología con la de Verano; Derecho (de baja) no sale. Orden por nombre sin mayúsculas.
 select pg_temp.actuar_como(pg_temp.u('a1'));
 select is(pg_temp.catalogo('e1'),
-          'c3:-:-:-:-;c5:-:-:-:-;c2:-:-:-:-;c1:60:3000000:120:6000000',
+          'c3:-:-:-:-;c5:-:-:-:-;c2:-:-:-:-;c1:12:3000000:23:6000000',
           'Verano (coordinador): carreras vivas, meta de Verano o null, por nombre sin mayúsculas');
 
 select is(pg_temp.catalogo('e5'),
@@ -159,12 +159,12 @@ select is(pg_temp.catalogo('e5'),
 
 select pg_temp.actuar_como(pg_temp.u('a2'));
 select is(pg_temp.catalogo('e2'),
-          'c3:40:2000000:80:4000000;c5:30:1500000:60:3000000;c2:-:-:-:-;c1:50:2500000:100:5000000',
+          'c3:8:2000000:16:4000000;c5:6:1500000:12:3000000;c2:-:-:-:-;c1:10:2500000:19:5000000',
           'Invierno por empezar (su coordinador): la meta de Invierno');
 
 select pg_temp.actuar_como(pg_temp.u('ad'));
 select is(pg_temp.catalogo('e1'),
-          'c3:-:-:-:-;c5:-:-:-:-;c2:-:-:-:-;c1:60:3000000:120:6000000',
+          'c3:-:-:-:-;c5:-:-:-:-;c2:-:-:-:-;c1:12:3000000:23:6000000',
           'el ADMIN ve el catálogo de cualquier campaña');
 
 -- Las cuatro columnas de la meta van juntas: o todas o ninguna.
