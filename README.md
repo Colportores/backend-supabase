@@ -130,6 +130,14 @@ El dominio de staging es el del proyecto de Vercel del panel (el que figura como
 
 El valor del proyecto hosteado no sale de `config.toml` (el CI no hace `config push`): una dirección nueva se suma a mano en cada proyecto y se anota acá. Si el panel cambia de dirección (otro dominio, un `basePath`), se suma la nueva y se saca la vieja.
 
+## Alta de cuentas con contraseña temporal (backend-supabase#359)
+
+`usuario.debe_cambiar_contrasena` (0225) le dice a la app que la persona entró con una contraseña temporal y tiene que cambiarla antes de seguir. Se apaga sola cuando cambia `auth.users.encrypted_password`.
+
+- **Crear las cuentas con la API admin de Auth** (`auth.admin.createUser` con `password` y `email_confirm`), nunca por SQL con `crypt(…, gen_salt('bf'))`: ese hash tiene otro costo que el de Auth y, si Auth lo re-graba en el primer login, la marca se apagaría sin que la persona cambie nada (decisión §2 del 08/12, PR #362).
+- **Orden**: primero la cuenta con la contraseña temporal y **después** `update public.usuario set debe_cambiar_contrasena = true where id = …`. Si se vuelve a poner una temporal a una cuenta existente, primero la contraseña y después la marca.
+- **Antes de crear cuentas reales**: probar en la demo (`ohdsavwpasfpapbyutrv`) con una cuenta de prueba que el primer login con la contraseña temporal NO apaga la marca y que `updateUser(password)` sí.
+
 ## Enlace de «Olvidé mi contraseña» en cualquier navegador (backend-supabase#313)
 
 Decisión de Cristian (24/11, «Enlace otro n», [front-coordinadores-web#111](https://github.com/Colportores/front-coordinadores-web/issues/111#issuecomment-7086638643)): el enlace del correo de recuperación se abre en cualquier navegador, no solo en el que se pidió. El enlace por defecto de Supabase (PKCE, `{{ .ConfirmationURL }}`) guarda un verificador en el navegador que pidió el correo y falla en otro. La plantilla propia (`supabase/templates/recovery.html`, `[auth.email.template.recovery]` de `config.toml`) lleva su propio código de un solo uso:
