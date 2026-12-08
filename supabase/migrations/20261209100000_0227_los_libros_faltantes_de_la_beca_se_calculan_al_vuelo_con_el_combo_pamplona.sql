@@ -18,13 +18,15 @@
 --      colección «Combo Pamplona», que guarda el precio de VENTA $4.980, no el de compra). Baja al teléfono con el pull
 --      de `parametro_global`, así que el móvil hace la misma cuenta sin red. Se cambia por el SQL Editor y cada cambio
 --      queda en audit_log (0110), como `dias_antiguedad_precios`.
---   2. `libros_del_monto_de_beca(p_monto bigint)` (interna): CEIL(monto ÷ valor_combo_beca); 0 si el monto es 0 o
---      negativo; null si no hay monto o no hay parámetro. Es TECHO y no redondeo: la meta del PDF da lo mismo (158,5 →
---      159) y un faltante de 0,1 combo sigue siendo un libro que falta (nunca se muestra «0 libros» con la beca sin
---      alcanzar).
---   3. `becas_de_campania(...)` (Becas del panel): `meta_libros` pasa a ser CEIL(meta_monto_ces ÷ combo) y suma al final
---      `libros_faltantes` = CEIL((meta_monto_ces − compra_ces) ÷ combo), 0 si ya alcanzó la meta, null sin beca. La
---      beca la sigue decidiendo el MONTO (`compra_ces >= meta_monto_ces`, 0149).
+--   2. `libros_del_monto_de_beca(p_monto bigint)` (interna): ROUND(monto ÷ valor_combo_beca), al entero más
+--      cercano con la mitad para arriba; 0 si el monto es 0 o negativo; null si no hay monto o no hay parámetro. Es
+--      el redondeo del PDF de bonificaciones: da la meta de las 68 metas (34 carreras × media/completa) cargadas en
+--      producción el 08/12 (Teología media: 20.923.495 ÷ 264.000 = 79,26 → 79; completa: 158,5 → 159). El techo daba 1
+--      libro más en 37 de las 68.
+--   3. `becas_de_campania(...)` (Becas del panel): `meta_libros` pasa a ser ROUND(meta_monto_ces ÷ combo) y suma al final
+--      `libros_faltantes` = ROUND((meta_monto_ces − compra_ces) ÷ combo) con piso 1 mientras la compra no alcance la
+--      meta (nunca «faltan 0» sin haberla alcanzado: sin compras, faltantes = meta), 0 si ya la alcanzó, null sin beca.
+--      La beca la sigue decidiendo el MONTO (`compra_ces >= meta_monto_ces`, 0149).
 --   4. `carreras_de_beca(...)`: `meta_media` y `meta_completa` salen de `meta_*_monto ÷ combo` (mismas columnas).
 --   5. `meta_beca.meta_media` y `meta_completa` dejan de ser NOT NULL y dejan de usarse para mostrar y para los
 --      faltantes: lo que ya está cargado se conserva, no se borra ni se cambia ningún dato (forward-only), y producción
@@ -83,7 +85,7 @@ security definer
 set search_path = ''
 as $$
   select case when p_monto is null or g.valor is null then null
-              else ceil(greatest(p_monto, 0)::numeric / g.valor)::integer
+              else round(greatest(p_monto, 0)::numeric / g.valor)::integer
          end
     from (select (select pg.valor
                     from public.parametro_global pg
@@ -91,8 +93,9 @@ as $$
 $$;
 
 comment on function public.libros_del_monto_de_beca(bigint) is
-  '(0227, backend-supabase#369) Los libros que equivalen a p_monto (centavos): CEIL(p_monto ÷ parametro_global.'
-  'valor_combo_beca), el combo Pamplona a precio de compra. 0 si el monto es 0 o negativo; null si p_monto es null o '
+  '(0227, backend-supabase#369) Los libros que equivalen a p_monto (centavos): ROUND(p_monto ÷ parametro_global.'
+  'valor_combo_beca), el combo Pamplona a precio de compra, al entero más cercano con la mitad para arriba (el redondeo '
+  'del PDF de bonificaciones). 0 si el monto es 0 o negativo; null si p_monto es null o '
   'el parámetro no está. Se calcula al consultar, nunca se guarda. Interna.';
 
 revoke all on function public.libros_del_monto_de_beca(bigint) from public, anon, authenticated, service_role;
@@ -351,7 +354,7 @@ comment on function public.carreras_de_beca(uuid) is
   'Vista 33, HU-BEC-001/006 (0186, front-coordinadores-web#181; 0227, #369): el catálogo de carreras vivas para «Elegir '
   'carrera», cada una con la meta de meta_beca del tipo de p_campania_id: meta_media_monto y meta_completa_monto '
   '(compra a la casa editora, en centavos) y, desde 0227, meta_media y meta_completa (libros) calculados al consultar '
-  'como CEIL(monto ÷ parametro_global.valor_combo_beca). Sin meta cargada para ese tipo (o en una campaña PERMANENTE) '
+  'como ROUND(monto ÷ parametro_global.valor_combo_beca). Sin meta cargada para ese tipo (o en una campaña PERMANENTE) '
   'los cuatro van en null. Orden: lower(nombre), id. Errores: 42501 sin permiso (coordinador de la campaña o ADMIN); '
   'CZ001 inexistente; BC001 terminada.';
 
@@ -410,7 +413,12 @@ begin
            -- Los libros que le faltan para la meta de ahora (0227, #369): el monto que le falta a la compra a la CES
            -- dividido por el valor del combo de referencia, siempre al vuelo. Alcanzada: 0. Sin beca: null.
            case when cc.tipo_beca is not null and cc.meta_monto_ces is not null
-                then public.libros_del_monto_de_beca(greatest(cc.meta_monto_ces - av.compra, 0))
+                then case when av.compra >= cc.meta_monto_ces then 0
+                          else case public.libros_del_monto_de_beca(cc.meta_monto_ces - av.compra)
+                                 when 0 then 1
+                                 else public.libros_del_monto_de_beca(cc.meta_monto_ces - av.compra)
+                               end
+                     end
            end
       from public.campania_colportor cc
       join public.usuario u on u.id = cc.usuario_id
@@ -438,13 +446,13 @@ $$;
 comment on function public.becas_de_campania(uuid, integer, integer) is
   'Vista 33, HU-BEC-002/004/006 (0117, 0132, 0149, 0196, 0227; backend-supabase#112, #202, #221, #290 y #369): los '
   'inscriptos vivos de p_campania_id con su carrera y cuándo se eligió (carrera_elegida_en), el tipo de beca asignado, '
-  'las dos metas (meta_monto_ces copiada, en centavos; meta_libros calculada al consultar como CEIL(meta_monto_ces ÷ '
+  'las dos metas (meta_monto_ces copiada, en centavos; meta_libros calculada al consultar como ROUND(meta_monto_ces ÷ '
   'parametro_global.valor_combo_beca), ya no la copiada), si la carrera tiene meta cargada para el tipo de la campaña '
   '(meta_configurada), meta_recalculada_en (el aviso «Carrera corregida: meta de <carrera>») y el avance: '
   'libros_bonificables (vendidos menos devueltos, por componente), compra_ces (lo comprado a la casa editora en '
   'bonificables, centavos), estado_beca (null | EN_PROGRESO | ALCANZADA: se alcanza con la compra a la CES), '
   'beca_alcanzada_tipo (MEDIA | COMPLETA, aunque después le cambien el tipo: lo alcanzado no se pierde) y, desde 0227, '
-  'libros_faltantes: CEIL((meta_monto_ces − compra_ces) ÷ valor del combo), 0 si ya alcanzó la meta, null sin beca. '
+  'libros_faltantes: ROUND((meta_monto_ces − compra_ces) ÷ valor del combo) con piso 1 mientras no alcance la meta, 0 si ya la alcanzó, null sin beca. '
   'Errores: 42501 sin permiso; CZ001 inexistente; BC001 terminada.'
   ' Paginación opcional (0196, #290): p_limite (de 1 a 1000; null = todas, como antes) y p_desplazamiento (desde 0, por defecto); el orden es fijo y único, así que páginas seguidas no repiten ni saltean filas. Sin parámetros devuelve lo mismo que antes, pero PostgREST corta en 1000 filas (max_rows): una lista que pueda pasar de ahí se pide por páginas, hasta que una venga con menos filas que p_limite. Un p_limite o un p_desplazamiento fuera de rango es 22023.';
 

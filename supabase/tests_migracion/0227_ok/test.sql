@@ -21,15 +21,15 @@ update public.meta_beca set meta_media = null, meta_completa = null where id = '
 select is((select meta_media is null and meta_completa is null from public.meta_beca where id = '01920000-0000-7000-8000-0000000227f1'), true,
           'meta_media y meta_completa aceptan null');
 
--- Las RPC de Becas leen lo de antes, con los libros al vuelo (3.000.000 ÷ 264.000 = 11,4 → 12).
+-- Las RPC de Becas leen lo de antes, con los libros al vuelo (3.000.000 ÷ 264.000 = 11,36 → 11).
 select set_config('request.jwt.claims', json_build_object('sub', '01920000-0000-7000-8000-0000000227a1', 'role', 'authenticated')::text, true);
 select set_config('request.jwt.claim.sub', '01920000-0000-7000-8000-0000000227a1', true);
 select set_config('role', 'authenticated', true);
 select results_eq($$select tipo_beca, meta_libros, meta_monto_ces, libros_faltantes, estado_beca
                       from public.becas_de_campania('01920000-0000-7000-8000-0000000227e1')
                      where usuario_id = '01920000-0000-7000-8000-0000000227b1'$$,
-                  $$values ('MEDIA'::text, 12, 3000000::bigint, 12, 'EN_PROGRESO'::text)$$,
-                  'Ana en Becas: meta 12 y faltan 12 libros, sin nada guardado');
+                  $$values ('MEDIA'::text, 11, 3000000::bigint, 11, 'EN_PROGRESO'::text)$$,
+                  'Ana en Becas: meta 11 y faltan 11 libros, sin nada guardado');
 select results_eq($$select tipo_beca, meta_libros, libros_faltantes
                       from public.becas_de_campania('01920000-0000-7000-8000-0000000227e1')
                      where usuario_id = '01920000-0000-7000-8000-0000000227b2'$$,
@@ -38,7 +38,7 @@ select results_eq($$select tipo_beca, meta_libros, libros_faltantes
 select results_eq($$select meta_media, meta_media_monto, meta_completa, meta_completa_monto
                       from public.carreras_de_beca('01920000-0000-7000-8000-0000000227e1')
                      where carrera_id = '01920000-0000-7000-8000-0000000227c1'$$,
-                  $$values (12, 3000000::bigint, 23, 6000000::bigint)$$,
+                  $$values (11, 3000000::bigint, 23, 6000000::bigint)$$,
                   'el catálogo calcula los libros aunque meta_beca ya no los tenga');
 
 select * from finish();

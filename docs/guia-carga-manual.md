@@ -586,7 +586,7 @@ Administración. Hay tres claves:
 - `valor_combo_beca` (0227): el valor, **en centavos**, del combo Pamplona a **precio de
   compra** (Pamplona 2150 + Revista 190 + Deseado 300 = $2.640 → **264000**). Es lo único que
   se guarda para los libros de una beca: la meta en libros y los **libros que faltan** se
-  calculan al consultar como `monto ÷ valor_combo_beca` (al techo), así que cambiarlo
+  calculan al consultar como `monto ÷ valor_combo_beca` (al entero más cercano, como el PDF), así que cambiarlo
   cambia el resultado de inmediato, sin tocar ninguna beca. En `meta_beca` los libros
   (`meta_media`, `meta_completa`) pueden cargarse en null: ya no se usan para mostrar.
 

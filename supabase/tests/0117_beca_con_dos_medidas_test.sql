@@ -605,7 +605,7 @@ select is((select array_agg(right(s.usuario_id::text, 2))
 select is((select format('%s|%s|%s|%s|%s', r.carrera_nombre, coalesce(r.tipo_beca, '-'), coalesce(r.meta_libros::text, '-'),
                          coalesce(r.meta_monto_ces::text, '-'), r.meta_configurada)
              from public.becas_de_campania(pg_temp.u('e1')) r where r.usuario_id = pg_temp.u('b2')),
-          'Teología|MEDIA|12|3000000|t', 'becas: b2, con Teología, media beca y las dos metas (los libros, 3.000.000 ÷ 264.000 al techo, 0227)');
+          'Teología|MEDIA|11|3000000|t', 'becas: b2, con Teología, media beca y las dos metas (los libros, 3.000.000 ÷ 264.000 redondeado, 0227)');
 select is((select format('%s|%s', r.carrera_nombre, r.meta_configurada)
              from public.becas_de_campania(pg_temp.u('e1')) r where r.usuario_id = pg_temp.u('b3')),
           'Medicina|f', 'becas: la carrera de b3 no tiene meta para el tipo de la campaña (el panel lo avisa antes de asignar)');
@@ -619,7 +619,7 @@ select is((select r.carrera_elegida_en is null from public.becas_de_campania(pg_
 select pg_temp.actuar_como(pg_temp.u('a2'));
 select is((select format('%s|%s|%s|%s', r.carrera_nombre, r.meta_configurada, r.tipo_beca, r.meta_libros)
              from public.becas_de_campania(pg_temp.u('e2')) r where r.usuario_id = pg_temp.u('b1')),
-          'Teología|t|MEDIA|10', 'becas: la misma persona en Invierno, con su carrera y la meta de Invierno');
+          'Teología|t|MEDIA|9', 'becas: la misma persona en Invierno, con su carrera y la meta de Invierno');
 select is(pg_temp.cod($$ select * from public.becas_de_campania('01920000-0000-7000-8000-0000000117e1') $$), '42501',
           'becas: el coordinador de otra campaña no las ve');
 select pg_temp.actuar_como(pg_temp.u('b1'));
