@@ -41,7 +41,7 @@ on:
         type: boolean
         default: false
       omitir_respaldo:
-        description: Primer deploy sobre una base VACÍA — no hacer el respaldo previo (frena si el destino ya tiene migraciones aplicadas)
+        description: No hacer el respaldo previo (base vacía, o migraciones sin destructivas; no se combina con aprobar_destructivas si el destino ya tiene migraciones)
         required: false
         type: boolean
         default: false
@@ -280,9 +280,10 @@ jobs:
       # (supabase db dump → age → archivo cifrado): en claro no toca el disco, ni los logs, ni los artefactos. En un
       # simulacro también corre (prueba la cadena entera; sube a una carpeta «-simulacro»). Si falla, el paso de abajo
       # no corre: sin respaldo no hay migraciones.
-      # Primer deploy sobre una base VACÍA (backend-supabase, pedido de Cristian del 08/12): no hay nada que respaldar y el
-      # respaldo todavía no tiene su bucket. `omitir_respaldo` solo vale si NINGUNA migración del repo está aplicada en el
-      # destino (pendientes = todas las del repo): con una sola aplicada, el deploy frena y hay que hacer el respaldo.
+      # Sin respaldo (backend-supabase, pedido de Cristian del 08/12 «salteate los respaldos»): el respaldo todavía no tiene
+      # su bucket. `omitir_respaldo` vale sobre una base vacía (pendientes = todas las del repo) y, con migraciones ya
+      # aplicadas, solo si ninguna pendiente borra datos: las destructivas frenan sin aprobar y no se aprueban junto con
+      # omitir el respaldo.
       - name: Omitir el respaldo (solo base vacía)
         id: sin_respaldo
         if: env.OMITIR_RESPALDO == 'true' && env.SOLO_FUNCIONES != 'true'
@@ -292,10 +293,17 @@ jobs:
           set -euo pipefail
           total="$(find supabase/migrations -maxdepth 1 -name '*.sql' | wc -l)"
           if [ "$PENDIENTES" != "$total" ]; then
-            echo "::error::omitir_respaldo solo vale sobre una base vacía: pendientes=${PENDIENTES}, migraciones del repo=${total}. Hay datos que respaldar: sin omitir_respaldo."
-            exit 1
+            # Base con migraciones ya aplicadas (deploys siguientes al primero, 08/12): sin respaldo solo si ninguna
+            # pendiente borra datos. El paso «Migraciones que borran datos» (arriba) ya frenó las destructivas sin
+            # aprobar; acá se niega además aprobarlas junto con omitir el respaldo.
+            if [ "$APROBAR_DESTRUCTIVAS" = "true" ]; then
+              echo "::error::omitir_respaldo sobre una base que ya tiene migraciones (pendientes=${PENDIENTES} de ${total}) no se combina con aprobar_destructivas: hay datos que respaldar."
+              exit 1
+            fi
+            echo "Base con migraciones aplicadas (${PENDIENTES} pendientes de ${total}), ninguna destructiva: sin respaldo (decisión de Cristian del 08/12)." | tee -a "$GITHUB_STEP_SUMMARY"
+          else
+            echo "Base vacía (${total} de ${total} migraciones pendientes): sin respaldo." | tee -a "$GITHUB_STEP_SUMMARY"
           fi
-          echo "Base vacía (${total} de ${total} migraciones pendientes): sin respaldo." | tee -a "$GITHUB_STEP_SUMMARY"
           echo "hecho=true" >> "$GITHUB_OUTPUT"
 
       - name: Respaldo cifrado a R2
