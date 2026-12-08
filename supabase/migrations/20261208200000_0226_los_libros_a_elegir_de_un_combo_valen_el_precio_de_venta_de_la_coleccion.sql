@@ -3,7 +3,7 @@
 --        (backend-supabase#360, HU-CAT-009 y HU-VEN-001; pedido de Cristian del 08/12 y su corrección
 --        del mismo día, p261208-03 y p261208-04)
 --
--- «Pamplona» deja elegir un libro de $U 2.150; «Receta/Hábitos», uno de $U 1.407. Quien vende elige el
+-- «Pamplona» deja elegir un libro de $U 4.300; «Receta/Hábitos», uno de $U 2.814. Quien vende elige el
 -- libro dentro de ESE precio. Hoy los N libros se elegían de todo el catálogo.
 --
 -- ## Qué había (la verificación que pide el issue)
@@ -22,8 +22,8 @@
 -- ## Qué cambia
 --
 --   1. `coleccion.precio_de_los_libros_a_elegir` (integer, centavos, opcional). El precio de venta
---      EXACTO que tiene que tener cada libro que se elige en esa colección: «Pamplona» 215000,
---      «Receta/Hábitos» 140700. Forma elegida (a criterio del implementador, dice el issue): una
+--      EXACTO que tiene que tener cada libro que se elige en esa colección: «Pamplona» 430000,
+--      «Receta/Hábitos» 281400. Forma elegida (a criterio del implementador, dice el issue): una
 --      columna en la colección y no una tabla `coleccion_elegible`, porque la lista de libros no hay
 --      que mantenerla: cuando Administración cambia el precio de un libro, el libro entra o sale
 --      solo de los elegibles. La igualdad es exacta (no «hasta»), como corrigió Cristian.
@@ -97,7 +97,7 @@ alter table public.coleccion
 
 comment on column public.coleccion.precio_de_los_libros_a_elegir is
   'El precio de VENTA exacto (centavos, el de precio_por_ciudad o precio_general) que tiene que tener cada '
-  'libro que se elige en este combo: «Pamplona» 215000. Solo con libros_a_elegir > 0. null = no restringe '
+  'libro que se elige en este combo: «Pamplona» 430000. Solo con libros_a_elegir > 0. null = no restringe '
   '(0226, backend-supabase#360). Lo que se elige al vender queda en venta_item.componentes y el servidor '
   'rechaza (23514) un libro con otro precio de venta.';
 
