@@ -41,10 +41,12 @@
 --      `coleccion_id`, `venta_id` o `deleted_at`), SECURITY DEFINER. Con la venta del ítem y la
 --      colección con precio, mira cada libro ELEGIDO y rechaza con 23514 (el push lo devuelve
 --      `invalid`) al que no vale exactamente ese precio de venta.
---        · Lo ELEGIDO = lo que sobra de `componentes` una vez descontado lo fijo del combo
---          (`producto_coleccion.cantidad`, contando también los vínculos dados de baja: la venta ya
---          traía eso aunque el combo cambió después). Si un libro fijo se vuelve a elegir, solo lo
---          que pasa de la cantidad fija cuenta como elegido. Lo fijo nunca se rechaza.
+--        · Lo ELEGIDO = los productos de `componentes` que NO son ni fueron parte fija del combo
+--          (ninguna fila de `producto_coleccion` de esa colección, viva o dada de baja). La
+--          composición fija de HOY no sirve para juzgar una venta hecha con la de antes (la 0056
+--          deja subir y bajar `cantidad`): por eso un producto que es o fue fijo no se juzga nunca,
+--          ni en la cantidad que traía. Consecuencia aceptada: elegir otra vez un libro fijo del
+--          combo no se controla. Lo fijo nunca se rechaza.
 --        · El precio que rige es el de venta del libro, en la ciudad de la venta y el día de la
 --          venta (`hoy_montevideo(venta.fecha)`, el mismo día de Montevideo de los precios): la ciudad
 --          sale de la casa de la venta (espacio_persona → espacio → ubicacion) y la campaña de
@@ -118,7 +120,6 @@ declare
   v_cc         uuid;
   v_dia        date;
   v_libro      record;
-  v_fijo       bigint;
   v_vigente    integer;
 begin
   -- Solo un ítem de combo vivo, y solo si cambió algo que importa: al tocar otra columna (o al reenviar
@@ -168,27 +169,23 @@ begin
   end if;
   v_dia := public.hoy_montevideo(v_fecha);
 
-  -- Cada libro con las unidades que la venta anota, una vez descontadas las fijas del combo.
+  -- Cada producto de la venta que no es ni fue parte fija del combo: los elegidos.
   for v_libro in
-    select x.producto_id, sum(x.cantidad)::bigint as cantidad
+    select distinct x.producto_id
       from jsonb_to_recordset(new.componentes) as x(producto_id uuid, cantidad bigint)
-     group by x.producto_id
+     where not exists (select 1
+                         from public.producto_coleccion pc
+                        where pc.coleccion_id = new.coleccion_id
+                          and pc.producto_id = x.producto_id)
      order by x.producto_id
   loop
-    select coalesce(sum(pc.cantidad), 0) into v_fijo
-      from public.producto_coleccion pc
-     where pc.coleccion_id = new.coleccion_id
-       and pc.producto_id = v_libro.producto_id;
-
-    if v_libro.cantidad > v_fijo then
-      select pv.precio_venta into v_vigente
-        from public.precio_vigente(v_cc, v_libro.producto_id, null, v_dia) pv;
-      if v_vigente is distinct from v_precio then
-        raise exception 'Elegiste un libro que no vale $U % (los libros de esta colección tienen que costar exactamente eso). Cambialo por uno de ese precio y guardá la venta de nuevo.',
-                        (v_precio / 100) || ',' || lpad((v_precio % 100)::text, 2, '0')
-          using errcode = '23514',
-                hint = 'El precio que cuenta es el de venta del libro en la ciudad de la venta, el día de la venta.';
-      end if;
+    select pv.precio_venta into v_vigente
+      from public.precio_vigente(v_cc, v_libro.producto_id, null, v_dia) pv;
+    if v_vigente is distinct from v_precio then
+      raise exception 'Elegiste un libro que no vale $U % (los libros de esta colección tienen que costar exactamente eso). Cambialo por uno de ese precio y guardá la venta de nuevo.',
+                      (v_precio / 100) || ',' || lpad((v_precio % 100)::text, 2, '0')
+        using errcode = '23514',
+              hint = 'El precio que cuenta es el de venta del libro en la ciudad de la venta, el día de la venta.';
     end if;
   end loop;
 
@@ -199,7 +196,7 @@ $$;
 comment on function public.tg_venta_item_libros_a_elegir_del_precio() is
   'AFTER de fila sobre venta_item (alta, o cambio de componentes, coleccion_id, venta_id o deleted_at) (0226, '
   'backend-supabase#360): si la colección del ítem tiene precio_de_los_libros_a_elegir, cada libro ELEGIDO '
-  '(lo de componentes que pasa de la cantidad fija del combo) tiene que valer exactamente ese precio de '
+  '(lo de componentes que no es ni fue parte fija del combo) tiene que valer exactamente ese precio de '
   'venta (precio_vigente en la ciudad y el día de la venta); si no, 23514. Sin ciudad de campaña para la '
   'venta no rechaza. DEFINER: lee catálogo, venta y precios sin importar la RLS de quien sube.';
 

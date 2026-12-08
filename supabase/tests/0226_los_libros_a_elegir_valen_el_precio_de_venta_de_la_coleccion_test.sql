@@ -222,13 +222,27 @@ select is(pg_temp.mensaje_de($$ insert into public.venta_item (id, venta_id, col
 select is((select count(*)::int from public.venta_item where venta_id = pg_temp.u('b0')), 4,
           'de los ítems de la venta b0 quedaron los 4 buenos (i1 a i4)');
 
--- Lo fijo del combo nunca se rechaza y solo lo que pasa de lo fijo cuenta como elegido.
+-- Lo fijo del combo (el producto que es o fue parte fija) nunca se juzga; solo se juzgan los otros, los elegidos.
 select is(pg_temp.item('41', 'b0', 'd2', pg_temp.comp('12:1', '11:1')), 'ok', 'Receta: lo fijo (B de 140700) + el libro elegido de 215000: bien');
 select is(pg_temp.item('42', 'b0', 'd2', pg_temp.comp('12:1')), 'ok', 'solo lo fijo (la venta no cuenta cuántos se eligieron): bien');
-select is(pg_temp.item('43', 'b0', 'd2', pg_temp.comp('12:2')), '23514', 'el fijo repetido: la segunda unidad de B es un libro elegido de otro precio, rechazada');
-select is(pg_temp.item('44', 'b0', 'd2', pg_temp.comp('12:1', '12:1')), '23514', 'lo mismo en dos elementos');
+select is(pg_temp.item('43', 'b0', 'd2', pg_temp.comp('12:2')), 'ok', 'lo fijo nunca se juzga, tampoco en otra cantidad (B de 140700 dos veces): bien');
+select is(pg_temp.item('44', 'b0', 'd2', pg_temp.comp('12:1', '12:1')), 'ok', 'lo mismo en dos elementos');
 select is(pg_temp.item('45', 'b0', 'd2', pg_temp.comp('12:1', '13:1')), '23514', 'lo fijo + un libro elegido de otro precio (C): rechazado');
 select is(pg_temp.item('46', 'b0', 'd2', pg_temp.comp('11:1')), 'ok', 'si el teléfono no anotó lo fijo, el libro elegido bueno entra igual');
+-- La composición fija cambia después de la venta (la 0056 deja subir y bajar la cantidad): la venta hecha conserva su historia.
+update public.producto_coleccion set cantidad = 2 where id = pg_temp.u('a1');
+select is(pg_temp.item('47', 'b0', 'd2', pg_temp.comp('12:2', '11:1')), 'ok', 'control: con el fijo B en 2, [B×2, A×1] entra');
+update public.producto_coleccion set cantidad = 1 where id = pg_temp.u('a1');
+select is(pg_temp.item('48', 'b0', 'd2', pg_temp.comp('12:2', '11:1')), 'ok',
+          'Administración bajó el fijo B de 2 a 1: un teléfono con el catálogo de antes sube [B×2, A×1] y no se rechaza');
+select is(pg_temp.error_de($$ update public.venta_item set componentes = '[{"producto_id": "01920000-0000-7000-8000-000000036012", "cantidad": 2}, {"producto_id": "01920000-0000-7000-8000-000000036017", "cantidad": 1}]'
+      where id = '01920000-0000-7000-8000-000000036047' $$), 'ok',
+          'y la venta hecha con el fijo de antes se puede corregir (cambiar el libro elegido por otro de 215000)');
+select is(pg_temp.error_de($$ update public.venta_item set componentes = '[{"producto_id": "01920000-0000-7000-8000-000000036012", "cantidad": 2}, {"producto_id": "01920000-0000-7000-8000-000000036013", "cantidad": 1}]'
+      where id = '01920000-0000-7000-8000-000000036047' $$), '23514', 'pero el libro elegido sigue juzgándose (C vale 100000 en la ciudad)');
+update public.producto_coleccion set deleted_at = now() where id = pg_temp.u('a1');
+select is(pg_temp.item('49', 'b0', 'd2', pg_temp.comp('12:1', '11:1')), 'ok', 'un fijo dado de baja del combo tampoco se juzga: la venta ya lo traía');
+update public.producto_coleccion set deleted_at = null where id = pg_temp.u('a1');
 -- Una colección que no deja elegir y las que no tienen precio de libros siguen como hasta hoy.
 select is(pg_temp.item('51', 'b0', 'd3', pg_temp.comp('12:1', '14:1')), 'ok', 'una colección sin precio de libros: cualquier libro (como hasta hoy)');
 select is(pg_temp.item('52', 'b0', 'd4', pg_temp.comp('11:1', '12:1')), 'ok', 'un combo fijo: sin cambios');
