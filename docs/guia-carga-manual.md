@@ -574,13 +574,23 @@ values (null, '<id de coleccion>', '<id de campania_ciudad>', 45000, public.hoy_
   values ('<id de producto>', '<id de campania_ciudad>', 27000, public.hoy_montevideo());
   ```
 
-### 10. `parametro_global` (los días de antigüedad de los precios)
+### 10. `parametro_global` (los días de antigüedad de los precios y el combo de la beca)
 
 Desde la migración `0070`. Son los parámetros de **toda la aplicación** que cambia
-Administración. Hoy hay uno: `dias_antiguedad_precios`, los **días desde que la colportora
-bajó los precios** a partir de los cuales el aviso se pone fuerte y le pide conectarse
-(sigue pudiendo vender). La migración ya crea la fila en **15**; baja al teléfono con el
-pull del catálogo.
+Administración. Hay tres claves:
+
+- `dias_antiguedad_precios`: los **días desde que la colportora bajó los precios** a partir
+  de los cuales el aviso se pone fuerte y le pide conectarse (sigue pudiendo vender). La
+  migración ya crea la fila en **15**.
+- `terminos_version_vigente` (0182): el número de la versión vigente de los Términos.
+- `valor_combo_beca` (0227): el valor, **en centavos**, del combo Pamplona a **precio de
+  compra** (Pamplona 2150 + Revista 190 + Deseado 300 = $2.640 → **264000**). Es lo único que
+  se guarda para los libros de una beca: la meta en libros y los **libros que faltan** se
+  calculan al consultar como `monto ÷ valor_combo_beca` (al entero más cercano, como el PDF), así que cambiarlo
+  cambia el resultado de inmediato, sin tocar ninguna beca. En `meta_beca` los libros
+  (`meta_media`, `meta_completa`) pueden cargarse en null: ya no se usan para mostrar.
+
+Todas bajan al teléfono con el pull del catálogo.
 
 ```sql
 -- Ver el valor actual:
@@ -592,7 +602,7 @@ update public.parametro_global set valor = 20
 ```
 
 - **No se inserta otra fila ni se cambia la `clave`**: hay una sola fila viva por clave
-  (`23505`) y el check solo acepta `dias_antiguedad_precios`. Para cambiar el valor se
+  (`23505`) y el check solo acepta las claves de arriba. Para cambiar el valor se
   hace `update`, nunca `delete`.
 - **Cada cambio queda registrado solo** (quién, cuándo, valor anterior y nuevo), también el
   que hacés desde el SQL Editor: un trigger lo escribe en `auditoria.audit_log` en la misma

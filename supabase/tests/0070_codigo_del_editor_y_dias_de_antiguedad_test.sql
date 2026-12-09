@@ -143,7 +143,7 @@ select is((select obj_description('public.parametro_global'::regclass, 'pg_class
 
 -- La fila de referencia.
 select is((select count(*)::int from public.parametro_global where clave = 'dias_antiguedad_precios'), 1, 'hay una sola fila de días de antigüedad: la de referencia');
-select is((select count(*)::int from public.parametro_global), 2, 'y la otra clave es la versión vigente de los Términos (0182)');
+select is((select count(*)::int from public.parametro_global), 3, 'y las otras claves son la versión vigente de los Términos (0182) y el combo de la beca (0227)');
 select is((select valor from public.parametro_global where clave = 'dias_antiguedad_precios'), 15,
           'los días de antigüedad de los precios valen 15 por defecto');
 select is((select deleted_at from public.parametro_global where clave = 'dias_antiguedad_precios'), null,
