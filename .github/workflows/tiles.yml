@@ -35,11 +35,11 @@ on:
         type: choice
         options: [develop, staging, production]
       solo:
-        description: Qué publicar
+        description: Qué publicar (`uruguay`, el archivo de todo el país, no se ofrece acá hasta el paso a Pro)
         required: true
         type: choice
         default: todo
-        options: [todo, estilo, ciudades, zonas]
+        options: [todo, estilo, ciudades, zonas, departamentos]
       ciudad:
         description: Solo esta ciudad (su nombre en minúsculas, sin tildes y con guiones, p. ej. montevideo). Vacío = todas las que tienen rectángulo en public.ciudad
         required: false
