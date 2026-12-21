@@ -190,10 +190,10 @@ create temp table insc_b1 as
 grant select on insc_b1 to authenticated;
 select pg_temp.actuar_como(pg_temp.u('b3'));
 select is((select public.beca_de_mi_inscripcion((select id from insc_b1))),
-          jsonb_build_object('compra_ces', null, 'libros_faltantes', null, 'libros_de_la_compra', null),
+          jsonb_build_object('compra_ces', null, 'libros_faltantes', null, 'libros_de_la_compra', null, 'beca_alcanzada_tipo', null),
           'otro colportor de la misma campaña que llama a la RPC con la inscripción de b1 recibe todo en null');
 select is(public.beca_de_mi_inscripcion('00000000-0000-0000-0000-000000000000'),
-          jsonb_build_object('compra_ces', null, 'libros_faltantes', null, 'libros_de_la_compra', null),
+          jsonb_build_object('compra_ces', null, 'libros_faltantes', null, 'libros_de_la_compra', null, 'beca_alcanzada_tipo', null),
           'con una inscripción que no existe también');
 select pg_temp.como_servidor();
 
