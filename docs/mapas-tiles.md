@@ -535,7 +535,7 @@ en la misma corrida del 06/11, sin gracia alguna; lo reproduce y lo vigila la pr
 Workflow **Mapas** (`.github/workflows/tiles.yml`). Dos disparos:
 
 - **A mano** (`workflow_dispatch`): elegir environment (`develop`, `staging`, `production`), qué publicar (`todo`,
-  `estilo`, `ciudades`, `zonas`), y opcionalmente una ciudad, un país (`pais`: vacío = `UY`; se pasa como `--pais` solo
+  `estilo`, `ciudades`, `zonas`, `departamentos`), y opcionalmente una ciudad, un país (`pais`: vacío = `UY`; se pasa como `--pais` solo
   si viene lleno), una zona, un build, forzar el corte de las zonas (`regenerar`) o simular (`simulacro`). Corre las pruebas, publica y después `verificar`.
 - **Cada hora** (`schedule`, minuto 17): `publicar --solo zonas`, para que una zona nueva o movida tenga su mapa en
   la hora siguiente, sin que nadie lo pida. **Una corrida programada no tiene quién elija el environment**: publica
@@ -583,6 +583,12 @@ Remove-Item Env:SUPABASE_SERVICE_ROLE_KEY
 ```
 
 (`node:22-bookworm` y no `-slim`: `pmtiles` necesita los certificados de la imagen completa.)
+
+**Los 19 departamentos** (el nivel intermedio del catálogo de Uruguay, [§ El catálogo de Uruguay](#el-catálogo-de-uruguay-departamentos-y-ciudades-de-openstreetmap)):
+`node src/cli.mjs publicar --solo departamentos` en el mismo comando, o desde Actions, workflow «Mapas» con `solo` =
+`departamentos`, sin necesidad de una máquina con el CLI. `todo` no los publica (solo a pedido). `uruguay` (el archivo de
+todo el país) **no** está entre las opciones del workflow: no se publica hasta el paso a Pro (decisión de Cristian del
+03/12, backend-supabase#328); desde una máquina sigue disponible como `--solo uruguay`.
 
 Tiene que terminar con «Todo bien» (el `verificar`). Si dice **«ciudades sin rectángulo: Montevideo»** o «no hay
 ciudades con rectángulo», faltó el paso 0 o se cargó en otro proyecto. Si se detiene con «dos ciudades … el mismo
