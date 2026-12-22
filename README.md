@@ -933,4 +933,4 @@ Los datos personales de clientes (`persona.nombre`, `persona.apellido`, `persona
 
 ## Licencia
 
-Uso propio — todos los derechos reservados. Ver [LICENSE](./LICENSE).
+© 2026 Cristian Leonel Osorio. Todos los derechos reservados. Ver [LICENSE](./LICENSE).
